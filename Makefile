@@ -38,7 +38,7 @@ help: ## Display this help.
 ##@ Development
 
 OPERATOR_NAMESPACE ?= openshift-lightspeed
-ALERTS_ADAPTER_IMAGE ?= quay.io/openshift-lightspeed/lightspeed-agentic-alerts-adapter:latest
+ALERTS_ADAPTER_IMAGE ?= quay.io/redhat-user-workloads/crt-nshift-lightspeed-tenant/lightspeed-agentic-alerts-adapter:main
 
 METRICS_BIND_ADDRESS ?= :18080
 HEALTH_PROBE_BIND_ADDRESS ?= :18081
