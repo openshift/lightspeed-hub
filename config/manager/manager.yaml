@@ -64,8 +64,9 @@ spec:
           - --leader-elect
           - --health-probe-bind-address=:8081
           - --namespace=openshift-lightspeed
-          # TODO: temporary test image, replace with production image once available
-          - --alerts-adapter-image=quay.io/hasun/laa-multi:latest
+          # Latest Konflux build of lightspeed-agentic-alerts-adapter main; release
+          # packaging must override this with the production image.
+          - --alerts-adapter-image=quay.io/redhat-user-workloads/crt-nshift-lightspeed-tenant/lightspeed-agentic-alerts-adapter:main
         image: controller:latest
         name: manager
         ports:
