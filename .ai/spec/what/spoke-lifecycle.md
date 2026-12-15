@@ -6,13 +6,10 @@ Full lifecycle of a spoke cluster from registration through decommission.
 
 ### Registration
 
-1. A spoke is registered by a `SpokeCluster` CR appearing on the hub cluster. The CR source depends on `HubConfig.spec.clusterRegistryMode`:
-   - `secret`: admin creates the SpokeCluster CR manually with `spec.apiServer` and `spec.credentialSource.secret`.
-   - [PLANNED: OLS-3954] `mce`: hub continuously discovers all MCE ManagedClusters by default, including future additions; optional `HubConfig.spec.mce.selector.matchLabels` restricts scope. Documentation must warn about default-all enrollment.
-2. The CR MUST include `spec.apiServer` and `spec.credentialSource` matching the HubConfig mode. If the credential source type does not match `clusterRegistryMode`, the SpokeCluster is not managed and a status condition indicates the mismatch.
-3. The hub MUST validate that the spoke is reachable and the credentials are valid before marking the spoke as `Connected=True`. Connectivity MUST be validated using the standing kubeconfig (the saved copy), not the original admin kubeconfig.
-4. MVP uses direct kube-api connectivity. The admin is responsible for ensuring network path between hub and spoke.
-4a. The admin kubeconfig MUST contain a static token or client certificate. Exec-based auth (e.g. `oc login`) is not supported because adapter pods cannot run the exec plugin. Kubeconfigs without static credentials MUST be rejected.
+1. **EA target [OLS-4637, OLS-4659]:** An active HubConfig selects eligible MCE ManagedClusters, including future matches. Without a selector this includes the entire eligible fleet. Discovery creates a same-name SpokeCluster; administrators do not register spokes with kubeconfigs.
+2. Before reading credentials or provisioning, enforce the ownership and eligibility checks in [system-overview.md, rules 27–32](system-overview.md#discovery-and-credential-eligibility-ea-target-ols-4637-ols-4659). An unowned collision is reported, never adopted.
+3. Validate connectivity with the generated standing kubeconfig before marking the spoke Connected.
+4. The hub must be able to reach the MCE cluster-proxy endpoint.
 4b. When no HubConfig exists, SpokeCluster CRs are ignored — no provisioning, no connectivity checks, no standing kubeconfigs.
 
 ### Spoke Provisioning
@@ -34,46 +31,16 @@ Full lifecycle of a spoke cluster from registration through decommission.
 ### Standing Kubeconfig Secret
 
 11. During registration, the hub operator MUST create a normalized standing kubeconfig Secret on the hub for each spoke. Naming convention: `spoke-kubeconfig-{SpokeCluster.metadata.name}`.
-12. The standing kubeconfig Secret MUST contain a standard kubeconfig file with the spoke API server URL and appropriate credentials. The format is identical regardless of credential source — consumers cannot distinguish between modes.
-13. **Secret mode**: the hub operator reads the admin-provided kubeconfig from the referenced Secret and normalizes it into the standing kubeconfig Secret.
-14. **MCE mode**: the hub operator reads a ManagedServiceAccount token from the spoke's hub namespace, discovers the MCE cluster-proxy endpoint and CA, and creates the standing kubeconfig with `server` set to the reverse-proxy endpoint (path-based, not `proxy-url`). Each spoke has its own ManagedServiceAccount and token, parallel to secret mode's per-spoke Secrets.
+12. The standing Secret contains a standard kubeconfig usable by consumers without discovery logic.
+13. There is no administrator-supplied registration Secret or fallback backend.
+14. For an eligible spoke, read its ManagedServiceAccount token, discover the MCE cluster-proxy endpoint and CA, and use the reverse-proxy endpoint as the kubeconfig server (not proxy-url).
 15. The standing kubeconfig Secret MUST have an owner reference to the SpokeCluster CR (auto-GC on deletion).
 16. The standing kubeconfig Secret is used by the agentic-operator (to create per-step SAs and get ephemeral tokens on the spoke). Standalone adapters use their own per-spoke credential Secrets (e.g., `spoke-alert-credential-{spoke-name}` for the alerts-adapter).
 17. For MCE mode, the hub operator MUST refresh the standing kubeconfig token on each reconciliation. MCE handles token rotation; spoke-side RBAC for the ManagedServiceAccount SA is a deployment concern.
 
 ### Standing Kubeconfig Format
 
-**Secret mode:**
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: spoke-kubeconfig-prod-rosa-east
-  namespace: openshift-lightspeed
-  ownerReferences:
-    - apiVersion: hub.openshift.io/v1alpha1
-      kind: SpokeCluster
-      name: prod-rosa-east
-data:
-  kubeconfig: |
-    clusters:
-    - cluster:
-        server: https://api.prod-rosa-east.example.com:6443
-        certificate-authority-data: <CA>
-      name: spoke
-    users:
-    - user:
-        token: <from admin kubeconfig>
-      name: spoke-user
-    contexts:
-    - context:
-        cluster: spoke
-        user: spoke-user
-      name: spoke
-    current-context: spoke
-```
-
-**MCE mode (reverse-proxy endpoint as server, no proxy-url):**
+**MCE reverse-proxy endpoint as server (no proxy-url):**
 ```yaml
 data:
   kubeconfig: |
@@ -107,14 +74,14 @@ The server URL includes the managed-cluster-name path prefix. Consumers use `cli
 ### Decommission
 
 21. [PLANNED: OLS-4786] SpokeCluster deletion gates new work/polling for only that target, then drains previously admitted workflows and their credential-consuming cleanup. Retain standing/adapter credentials, required access and controllers through all remaining phases. Approval waits are named blockers until completed or explicitly cancelled; no automatic cancellation/deadline. Manual/in-flight submission races require execution-side enforcement, not merely adapter restart.
-22. [PLANNED: OLS-4786] After shared drain completion, attempt removal of owned spoke resources (seed/adapter SAs, bindings and managed namespace), then delete generated hub standing/adapter Secrets and finalize registration deletion. Preserve source Secrets and workflow history. Unreachable-spoke remote cleanup is best-effort only after drain, with logs/Warning Events before CR removal; retained remote resources must be reported, not assumed harmless. Hub-side API/permission errors remain retryable and must not be falsely acknowledged.
+22. [PLANNED: OLS-4786] After shared drain completion, attempt removal of owned spoke resources (seed/adapter SAs, bindings and managed namespace), then delete generated hub standing/adapter Secrets and finalize registration deletion. Preserve unrelated administrator Secrets and workflow history. Unreachable-spoke remote cleanup is best-effort only after drain, with logs/Warning Events before CR removal; retained remote resources must be reported, not assumed harmless. Hub-side API/permission errors remain retryable and must not be falsely acknowledged.
 23. [PLANNED: OLS-4660] Protect registration lifetime and required credentials with finalizers and the reviewed shared gate/completion contract. Terminal phase labels alone do not prove credential-consuming cleanup completed. Identity/freshness-aware evidence must survive restarts and reject stale acknowledgements for recreated/readopted registrations. Other spokes and single-cluster workflows remain unaffected. Durable individual MCE exclusion is separate; eligible clusters can be rediscovered.
 
-### Unmanaging
+### Fleet shutdown and loss of eligibility
 
-24. [PLANNED: OLS-4787] HubConfig deletion is fleet decommissioning, not unmanagement: gate discovery/enrollment/new work, drain, then delete all registrations (including staged ones) and generated credentials. Preserve source Secrets/static permissions/history; acknowledge before OLS removes runtime/HubConfig. Re-enable requires fresh intent and registration/discovery. GitOps must stop reapplying deleted resources. For MCE auto-discovered SpokeCluster CRs (labeled `hub.openshift.io/managed-by: mce-auto-discovery`), the discovery controller deletes them along with their ManagedServiceAccount and ManifestWork companions.
-25. [PLANNED: OLS-4781] Registry-mode-change unmanagement instead retains SpokeCluster/source Secret. Gate/drain affected registrations using old-source access, then remove generated resources and report mismatch. Matching spokes continue and a later matching supported mode can reprovision retained registrations. Repeated changes/readoption/discovery must not apply stale cleanup; do not substitute ignore-without-cleanup or require deleting all registrations first. In the current MCE implementation, mode-change cleanup also revokes ManagedServiceAccount credentials and deletes ManifestWork companions.
-26. [PLANNED: OLS-4781] Mode-change cleanup reuses the shared drain contract and post-drain remote best-effort/hub-error-retry ordering. Selector narrowing, ManagedCluster removal, credential migration, prerequisite configuration deletion (OLS-4782), general uninstall and durable exclusion remain separate scope.
+24. [PLANNED: OLS-4787] HubConfig deletion is fleet decommissioning, not unmanagement: gate discovery/enrollment/new work, drain, then delete all registrations (including staged ones) and generated credentials. Preserve unrelated Secrets/static permissions/history; acknowledge before OLS removes runtime/HubConfig. Re-enable requires fresh intent and registration/discovery. GitOps must stop reapplying deleted resources. For MCE auto-discovered SpokeCluster CRs (labeled `hub.openshift.io/managed-by: mce-auto-discovery`), the discovery controller deletes them along with their ManagedServiceAccount and ManifestWork companions.
+25. Confirmed selector exclusion and confirmed ManagedCluster removal follow the same target-scoped drain-first cleanup as explicit SpokeCluster deletion. A failed inventory read is not confirmation. Do not revoke access still needed for admitted runs or their cleanup.
+26. Preserve the ACM ManagedCluster. Manual deletion is not permanent exclusion: if eligible, rediscover after previous cleanup finishes, never during it. To exclude persistently change the selector or cluster labels.
 
 ## Planned Changes
 
