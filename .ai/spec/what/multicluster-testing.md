@@ -17,7 +17,9 @@ Behavioral rules under test live in
 
 OLS-4639 owns hub-only installed-bundle validation: unified static assets/images on supported OCP versions, no CSV/idle hub Deployment, sole installation permission ownership, permission-only SA packaging, pinned sync, overrides/mirroring, staged inactivity, activation/configuration recovery, non-overlapping status writers, rollouts/self-healing, deletion during startup/restarts, and protected final runtime teardown. Use an OpenShift/OLM-capable environment for platform/package assertions; kind alone cannot prove them.
 
-OLS-4788 owns real-spoke draining/cleanup evidence: manual/adapter race guards, remaining admitted phases, named approval blockers, explicit cancellation/confirmed teardown, credential retention through cleanup, individual/fleet/mode-change isolation, remote best-effort only after drain, retryable hub-side failures, stale acknowledgements/restarts, fresh re-enable and GitOps reapplication. Mode-change cleanup retains registrations/source Secrets and handles readoption safely; MCE/default-all tests coordinate actual OLS-3954 support. OLS-4660 shared integration fixtures validate identity/freshness, admitted-run boundaries, condition writers and acknowledgement ordering. Match examples to reviewed OLS-4659/4660/4661 APIs and S0–S4 evidence. Hub-only/fake tests do not prove remote safety; OLS-4782/deferred policies are not current-phase blockers.
+OLS-4788 verifies real-spoke drain/credential ordering, approval waits, cancellation, races, restart, stale acknowledgement and isolation. The EA workflow gate uses the ACM-discovered hub-self alert-to-run path (OLS-4820), not independent-cluster networking. Neither unit fixtures nor a manually deployed hub establish installed-bundle evidence.
+
+**API/status acceptance (OLS-4659):** Round-trip selector omission and filtering, with neither removed field in types, generated schemas or examples. Test absent, active and terminating HubConfig across supported, unsupported and unknown platforms, preserving independent workflow opt-in. Verify missing prerequisites → actionable blocked status → automatic recovery on the same object; successful empty inventory → ready; read failure → no destructive cleanup. Verify concurrent availability and fleet-status writers preserve each other's updates and report startup, drain, decommission and incomplete cleanup.
 
 ## Design
 
@@ -50,10 +52,9 @@ over real remote kube-api.
 
 - **SpokeCluster reconcile**: registration drives `Connected` / `AdaptersReady`
   conditions; re-reconcile is idempotent (spoke-lifecycle rules 7, 8, 21).
-- **Credential broker**: `SecretCredentialSource` returns a usable `rest.Config`
-  from a referenced Secret; a `credentialSource` that mismatches the HubConfig
-  mode is rejected (spoke-lifecycle rules 9–13).
-- **Registration validation**: preserve credential-source/schema checks (OLS-4637) without requiring HubConfig-first creation. Staged valid registrations are inactive; registry-mode changes follow drain-first unmanagement under OLS-4781.
+- **Discovery ownership (OLS-4637):** use MCE fixtures through production reconciliation. Verify eligible discovery and that manual, mismatched, terminating, self-import and selector-excluded registrations get no new credentials, provisioning, adapters or workflows. Check the credential reader is not called merely because a registration bears the label. Confirm an unowned name collision is visible on the registration and in HubConfig status or an Event; removing it permits discovery. Check restart, rediscovery and preservation of permitted per-spoke settings.
+- **Permissions:** assert no shipped user-facing role grants registration writes directly or by aggregation, in hub manifests and pinned bundle RBAC (OLS-4784).
+- **Removal:** distinguish confirmed selector exclusion and ManagedCluster deletion from transient read failure. Explicit SpokeCluster deletion drains before rediscovery; retain credentials for admitted work through cleanup. Verify unaffected spokes continue.
 - **Decommission best-effort after drain**: unreachable-spoke remote cleanup can finish with logs/Warning Events before CR deletion only after workflows and credential-consuming cleanup finish. Hub-side API/permission failures retry; deleted status/expiring Events are not durable cleanup reports.
 
 **Real cross-cluster behavior:**
