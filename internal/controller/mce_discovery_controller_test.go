@@ -38,6 +38,15 @@ import (
 	"github.com/openshift/lightspeed-hub/internal/credential"
 )
 
+// Model the OLS writer using the same status protocol as the hub.
+func reportControllerAvailable(ctx context.Context, c client.Client, hc *hubv1alpha1.HubConfig) error {
+	base := hc.DeepCopy()
+	if !meta.SetStatusCondition(&hc.Status.Conditions, metav1.Condition{Type: hubv1alpha1.ConditionControllerAvailable, Status: metav1.ConditionTrue, Reason: "Available", Message: "Deployment available", ObservedGeneration: hc.Generation}) {
+		return nil
+	}
+	return c.Status().Patch(ctx, hc, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+}
+
 func discoveryScheme() *runtime.Scheme {
 	s := newTestScheme()
 	engine := schema.GroupVersion{Group: "multicluster.openshift.io", Version: "v1"}
@@ -198,8 +207,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		reader := interceptor.NewClient(inventory, interceptor.Funcs{List: func(ctx context.Context, base client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if first {
 				first = false
-				hc.Status.Conditions = []metav1.Condition{{Type: hubv1alpha1.ConditionControllerAvailable, Status: metav1.ConditionTrue, Reason: "Available", Message: "Deployment available", LastTransitionTime: metav1.Now()}}
-				if err := operatorClient.Status().Update(ctx, hc); err != nil {
+				if err := reportControllerAvailable(ctx, operatorClient, hc); err != nil {
 					return err
 				}
 			}
@@ -214,6 +222,63 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		for _, typ := range []string{hubv1alpha1.ConditionDiscoveryReady, hubv1alpha1.ConditionControllerAvailable} {
 			Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, typ)).To(BeTrue())
 		}
+	})
+
+	It("rejects a discovery observation when the singleton is deleted and recreated mid-reconcile", func() {
+		old := mceHubConfigWithSelector(nil)
+		Expect(k8sClient.Create(ctx, old)).To(Succeed())
+		key := client.ObjectKeyFromObject(old)
+		inventory := fake.NewClientBuilder().WithScheme(discoveryScheme()).Build()
+		replacement := mceHubConfigWithSelector(nil)
+		swap := true
+		reader := interceptor.NewClient(inventory, interceptor.Funcs{List: func(ctx context.Context, base client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if swap {
+				swap = false
+				Expect(k8sClient.Delete(ctx, old)).To(Succeed())
+				Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
+				DeferCleanup(func() { Expect(k8sClient.Delete(ctx, replacement)).To(Succeed()) })
+				Expect(replacement.UID).NotTo(Equal(old.UID))
+			}
+			return base.List(ctx, list, opts...)
+		}})
+		r := newDiscoveryReconciler(k8sClient, reader)
+		_, err := r.Reconcile(ctx, ctrl.Request{})
+		Expect(apierrors.IsConflict(err)).To(BeTrue())
+		Expect(k8sClient.Get(ctx, key, replacement)).To(Succeed())
+		Expect(replacement.Status.Conditions).To(BeEmpty())
+		_, err = r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, replacement)).To(Succeed())
+		Expect(meta.IsStatusConditionTrue(replacement.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)).To(BeTrue())
+	})
+
+	It("preserves fleet completion when the availability writer retries a conflicting update", func() {
+		hc := mceHubConfigWithSelector(nil)
+		hc.Finalizers = []string{"ols.openshift.io/hub-controller-cleanup"}
+		Expect(k8sClient.Create(ctx, hc)).To(Succeed())
+		key := client.ObjectKeyFromObject(hc)
+		DeferCleanup(func() {
+			Expect(k8sClient.Get(ctx, key, hc)).To(Succeed())
+			hc.Finalizers = nil
+			Expect(k8sClient.Update(ctx, hc)).To(Succeed())
+		})
+		Expect(k8sClient.Delete(ctx, hc)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, hc)).To(Succeed())
+		operatorClient, err := client.New(testEnv.Config, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		observed := &hubv1alpha1.HubConfig{}
+		Expect(operatorClient.Get(ctx, key, observed)).To(Succeed())
+		base := hc.DeepCopy()
+		ack := hubv1alpha1.ShutdownCompletion{UID: hc.UID, DeletionTimestamp: *hc.DeletionTimestamp}
+		hc.Status.ShutdownCompletion = &ack
+		Expect(k8sClient.Status().Patch(ctx, hc, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))).To(Succeed())
+		Expect(apierrors.IsConflict(reportControllerAvailable(ctx, operatorClient, observed))).To(BeTrue())
+		Expect(operatorClient.Get(ctx, key, observed)).To(Succeed())
+		Expect(reportControllerAvailable(ctx, operatorClient, observed)).To(Succeed())
+		Expect(k8sClient.Get(ctx, key, hc)).To(Succeed())
+		Expect(hc.Status.ShutdownCompletion).To(Equal(&ack))
+		Expect(hc.HasCurrentShutdownCompletion()).To(BeTrue())
+		Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, hubv1alpha1.ConditionControllerAvailable)).To(BeTrue())
 	})
 
 	It("retains existing access on inventory failure and discovers a later selector match", func() {
