@@ -17,8 +17,12 @@ limitations under the License.
 package controller_test
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -27,6 +31,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	hubv1alpha1 "github.com/openshift/lightspeed-hub/api/v1alpha1"
 	"github.com/openshift/lightspeed-hub/internal/controller"
@@ -157,6 +162,77 @@ func newDiscoveryReconciler(hubClient client.Client, apiReader client.Reader) *c
 }
 
 var _ = Describe("MCEDiscoveryReconciler", func() {
+	DescribeTable("recovers from a missing prerequisite without recreating HubConfig", func(kind string) {
+		hc := mceHubConfigWithSelector(nil)
+		hc.UID = "original"
+		scheme := discoveryScheme()
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(hc).WithStatusSubresource(hc).Build()
+		missing := true
+		reader := interceptor.NewClient(c, interceptor.Funcs{List: func(ctx context.Context, base client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			gvk := list.GetObjectKind().GroupVersionKind()
+			if missing && gvk.Kind == kind+"List" {
+				return &meta.NoKindMatchError{GroupKind: schema.GroupKind{Group: gvk.Group, Kind: kind}}
+			}
+			return base.List(ctx, list, opts...)
+		}})
+		r := newDiscoveryReconciler(c, reader)
+		_, err := r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).To(HaveOccurred())
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
+		condition := meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("ConfigurationBlocked"))
+		Expect(condition.Message).To(ContainSubstring(kind))
+		missing = false
+		_, err = r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
+		Expect(hc.UID).To(Equal(types.UID("original")))
+		Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)).To(BeTrue())
+	}, Entry("ManagedCluster", "ManagedCluster"), Entry("ManifestWork", "ManifestWork"), Entry("ManagedServiceAccount", "ManagedServiceAccount"))
+
+	It("retries a stale discovery status write without overwriting OLS status", func() {
+		hc := mceHubConfigWithSelector(nil)
+		Expect(k8sClient.Create(ctx, hc)).To(Succeed())
+		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, hc)).To(Succeed()) })
+		operatorClient, err := client.New(testEnv.Config, client.Options{Scheme: k8sClient.Scheme()})
+		Expect(err).NotTo(HaveOccurred())
+		inventory := fake.NewClientBuilder().WithScheme(discoveryScheme()).Build()
+		first := true
+		reader := interceptor.NewClient(inventory, interceptor.Funcs{List: func(ctx context.Context, base client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if first {
+				first = false
+				hc.Status.Conditions = []metav1.Condition{{Type: hubv1alpha1.ConditionControllerAvailable, Status: metav1.ConditionTrue, Reason: "Available", Message: "Deployment available", LastTransitionTime: metav1.Now()}}
+				if err := operatorClient.Status().Update(ctx, hc); err != nil {
+					return err
+				}
+			}
+			return base.List(ctx, list, opts...)
+		}})
+		r := newDiscoveryReconciler(k8sClient, reader)
+		_, err = r.Reconcile(ctx, ctrl.Request{})
+		Expect(apierrors.IsConflict(err)).To(BeTrue())
+		_, err = r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(operatorClient.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
+		for _, typ := range []string{hubv1alpha1.ConditionDiscoveryReady, hubv1alpha1.ConditionControllerAvailable} {
+			Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, typ)).To(BeTrue())
+		}
+	})
+
+	It("reports an empty inventory as ready while preserving operator availability", func() {
+		scheme := discoveryScheme()
+		hc := mceHubConfigWithSelector(nil)
+		hc.Status.Conditions = []metav1.Condition{{Type: hubv1alpha1.ConditionControllerAvailable, Status: metav1.ConditionTrue}}
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(hc).WithStatusSubresource(hc).Build()
+		_, err := newDiscoveryReconciler(c, c).Reconcile(ctx, ctrl.Request{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
+		Expect(hc.Status.Conditions).To(HaveLen(2))
+		Expect(hc.Status.Conditions[1].Type).To(Equal(hubv1alpha1.ConditionDiscoveryReady))
+		Expect(hc.Status.Conditions[1].Status).To(Equal(metav1.ConditionTrue))
+	})
+
 	It("should create SpokeCluster CRs for matching ManagedClusters", func() {
 		mc1 := managedCluster("spoke-1", "https://api.spoke-1.example.com:6443",
 			map[string]string{"lightspeed-enabled": "true"})
@@ -167,7 +243,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc1, mc2).Build()
@@ -217,7 +293,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(localCluster, spoke).Build()
@@ -252,7 +328,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(spoke1, spoke2, localCluster).Build()
@@ -285,7 +361,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(matching, nonMatching).Build()
@@ -323,7 +399,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc, existingSpoke, msa, rbacMW).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		// No ManagedClusters — spoke-1 should be deleted
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -362,7 +438,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc, existingSpoke).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc).Build()
@@ -389,7 +465,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc, existingSpoke).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc).Build()
@@ -429,7 +505,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc, manualSpoke).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc).Build()
@@ -456,7 +532,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc).Build()
@@ -474,7 +550,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(scList.Items).To(BeEmpty())
 	})
 
-	It("should clean up discovery spokes and MSAs when HubConfig is deleted", func() {
+	It("should not revoke spoke credentials when HubConfig is absent", func() {
 		existingSpoke := discoverySpoke("spoke-1", "https://api.spoke-1.example.com:6443")
 		msa := existingMSA("spoke-1")
 		rbacMW := &unstructured.Unstructured{}
@@ -489,7 +565,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(existingSpoke, msa, rbacMW).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).Build()
 
@@ -500,15 +576,10 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 
-		// Discovery SpokeCluster should be deleted
 		var sc hubv1alpha1.SpokeCluster
-		err = hubClient.Get(ctx, types.NamespacedName{Name: "spoke-1"}, &sc)
-		Expect(client.IgnoreNotFound(err)).To(Succeed())
-		Expect(err).To(HaveOccurred())
-
-		// MSA should be deleted
+		Expect(hubClient.Get(ctx, types.NamespacedName{Name: "spoke-1"}, &sc)).To(Succeed())
 		_, err = getMSA(hubClient, "spoke-1", credential.MSAName)
-		Expect(err).To(HaveOccurred(), "MSA should be cleaned up with discovery spokes")
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("should skip ManagedClusters with no HTTPS URL", func() {
@@ -520,7 +591,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc).Build()
@@ -545,7 +616,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc).Build()
@@ -584,7 +655,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc, existingSpoke1, existingSpoke2).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(mc1, mc2).Build()
@@ -627,7 +698,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		scheme := discoveryScheme()
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).
 			WithObjects(hc, manualSpoke).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).Build()
 

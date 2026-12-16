@@ -119,23 +119,12 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 	// Read HubConfig to determine mode and selector
 	var hubConfig hubv1alpha1.HubConfig
 	if err := r.client.Get(ctx, client.ObjectKey{Name: singletonKey}, &hubConfig); err != nil {
-		if apierrors.IsNotFound(err) {
-			// No HubConfig — nothing to discover, but clean up any orphaned
-			// discovery SpokeCluster CRs and their companions.
-			if err := r.cleanupAllDiscoverySpokes(ctx); err != nil {
-				return ctrl.Result{}, err
-			}
-			return ctrl.Result{}, r.cleanupOrphanedCompanions(ctx)
-		}
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
 	if !hubConfig.DeletionTimestamp.IsZero() {
-		// HubConfig is terminating — do not enroll new spokes.
-		if err := r.cleanupAllDiscoverySpokes(ctx); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, r.cleanupOrphanedCompanions(ctx)
+		// Discovery is not the shutdown coordinator. Preserve credentials for drain.
+		return ctrl.Result{}, nil
 	}
 
 	if hubConfig.Spec.ClusterRegistryMode != hubv1alpha1.ClusterRegistryModeMCE {
@@ -153,9 +142,23 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		Kind:    managedClusterGVK.Kind + "List",
 	})
 	if err := r.apiReader.List(ctx, mcList); err != nil {
-		// If the ManagedCluster API is not installed, this is expected
-		// on non-MCE clusters. Retry through workqueue backoff.
-		return ctrl.Result{}, fmt.Errorf("listing ManagedClusters: %w", err)
+		return ctrl.Result{}, r.inventoryError(ctx, &hubConfig, managedClusterGVK, err)
+	}
+
+	// These APIs are required even if the inventory currently has no spokes.
+	for _, gvk := range []schema.GroupVersionKind{
+		{Group: msaGroup, Version: msaVersion, Kind: msaKind},
+		{Group: manifestWorkGroup, Version: manifestWorkVersion, Kind: manifestWorkKind},
+	} {
+		probe := &unstructured.UnstructuredList{}
+		probe.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
+		if err := r.apiReader.List(ctx, probe, client.Limit(1)); err != nil {
+			return ctrl.Result{}, r.inventoryError(ctx, &hubConfig, gvk, err)
+		}
+	}
+
+	if err := r.discoveryCondition(ctx, &hubConfig, metav1.ConditionTrue, "InventoryAvailable", "Fleet configuration accepted and inventory readable"); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Register ManagedCluster watch lazily on first successful List
@@ -661,29 +664,6 @@ func (r *MCEDiscoveryReconciler) cleanupOrphanedCompanions(ctx context.Context) 
 				return fmt.Errorf("cleaning up MSA for orphaned spoke %q: %w", msaNS, msaErr)
 			}
 			logger.Info("Cleaned up orphaned MSA/RBAC", "namespace", msaNS)
-		}
-	}
-	return nil
-}
-
-// cleanupAllDiscoverySpokes initiates deletion of all discovery-owned
-// SpokeClusters. Companion cleanup runs via cleanupOrphanedCompanions
-// after the finalizers complete.
-func (r *MCEDiscoveryReconciler) cleanupAllDiscoverySpokes(ctx context.Context) error {
-	var spokeList hubv1alpha1.SpokeClusterList
-	if err := r.client.List(ctx, &spokeList, client.MatchingLabels{
-		credential.MCEManagedByLabel: credential.MCEManagedByValue,
-	}); err != nil {
-		return fmt.Errorf("listing discovery SpokeClusters for cleanup: %w", err)
-	}
-	for i := range spokeList.Items {
-		sc := &spokeList.Items[i]
-		if sc.DeletionTimestamp.IsZero() {
-			if err := r.client.Delete(ctx, sc); err != nil {
-				if !apierrors.IsNotFound(err) {
-					return fmt.Errorf("deleting SpokeCluster %q during cleanup: %w", sc.Name, err)
-				}
-			}
 		}
 	}
 	return nil

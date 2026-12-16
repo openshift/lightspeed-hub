@@ -19,7 +19,10 @@ package controller_test
 import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hubv1alpha1 "github.com/openshift/lightspeed-hub/api/v1alpha1"
 )
@@ -51,6 +54,25 @@ var _ = Describe("HubConfig CEL Validation", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, hc)).To(Succeed())
+	})
+
+	It("round trips status independently of spec and rejects incomplete acknowledgements", func() {
+		hc := &hubv1alpha1.HubConfig{ObjectMeta: metav1.ObjectMeta{Name: "cluster"}, Spec: hubv1alpha1.HubConfigSpec{ClusterRegistryMode: hubv1alpha1.ClusterRegistryModeMCE}}
+		Expect(k8sClient.Create(ctx, hc)).To(Succeed())
+		u := &unstructured.Unstructured{}
+		u.SetGroupVersionKind(hubv1alpha1.GroupVersion.WithKind("HubConfig"))
+		key := client.ObjectKeyFromObject(hc)
+		for _, record := range []map[string]interface{}{{"uid": string(hc.UID)}, {"deletionTimestamp": "2026-12-16T00:00:00Z"}} {
+			Expect(k8sClient.Get(ctx, key, u)).To(Succeed())
+			Expect(unstructured.SetNestedMap(u.Object, record, "status", "shutdownCompletion")).To(Succeed())
+			Expect(apierrors.IsInvalid(k8sClient.Status().Update(ctx, u))).To(BeTrue())
+		}
+		hc.Status.Conditions = []metav1.Condition{{Type: hubv1alpha1.ConditionControllerAvailable, Status: metav1.ConditionFalse, Reason: "Starting", Message: "Starting controller", LastTransitionTime: metav1.Now()}}
+		Expect(k8sClient.Status().Update(ctx, hc)).To(Succeed())
+		persisted := &hubv1alpha1.HubConfig{}
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Status.Conditions).To(HaveLen(1))
+		Expect(persisted.Spec).To(Equal(hc.Spec))
 	})
 
 	It("should reject HubConfig with name other than 'cluster'", func() {

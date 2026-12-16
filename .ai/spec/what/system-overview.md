@@ -137,7 +137,9 @@ status:
 | `WatcherActive` | Dedicated watcher running for spoke AgenticRun CRs |
 | `AgenticStackReady` | Spoke-local mode: full agentic stack deployed to spoke |
 
-### HubConfig lifecycle status ownership [PLANNED: OLS-4659, OLS-4660]
+### HubConfig lifecycle status ownership [partially implemented: OLS-4659, OLS-4660]
+
+The hub API exposes a status subresource with conditions keyed by type. In the current explicit MCE mode, discovery reports `DiscoveryReady`; missing ManagedCluster, ManagedServiceAccount or ManifestWork APIs produce `ConfigurationBlocked` and automatic retry on the same CR. Discovery does not initiate fleet shutdown cleanup when HubConfig is absent or terminating. The optional `status.shutdownCompletion` record contains `uid` and `deletionTimestamp`; the API helper validates both against a terminating object. The hub does not yet produce completion evidence or implement the drain protocol. The OLS-owned `ols.openshift.io/hub-controller-cleanup` finalizer is a consumer contract, not a finalizer installed by the hub. See the [OLS-4659 design](../../../docs/superpowers/specs/2026-12-16-OLS-4659-hubconfig-lifecycle.md) for the planned writers and shutdown sequence.
 
 Distinguish starting, configuration blocked, ready, draining, decommissioning and incomplete cleanup. The OLS operator owns controller availability; hub owns configuration/fleet/drain/decommission progress; Agentic operator owns workflow/cleanup evidence. Writers must patch non-overlapping conditions conflict-safely. Exact condition identifiers and gate/acknowledgement wire APIs require S0 review. Ready means controller operational and configuration accepted, not all spokes healthy; zero spokes is valid. Report approval/run blockers and incomplete remote cleanup before CR removal. Logs/Warning Events have retention limits, not a durable report API. Re-enable requires a fresh HubConfig and new registration/discovery; GitOps must stop reapplying deleted objects. Prerequisite deletion (OLS-4782) is deferred, outside this phase.
 
