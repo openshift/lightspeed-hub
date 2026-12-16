@@ -1,6 +1,6 @@
 # OLS-4659: HubConfig activation and lifecycle contract
 
-Design for review, not a description of shipped APIs. Producers and consumers must agree on the wire fields before bundle sync.
+The [parent fleet contract](https://github.com/openshift/ols/blob/49c26a1198efd0b74f5df1556e7f1097f709566e/.ai/spec/what/multicluster-ops.md#shared-interfaces-and-delivery-ownership-planned-ols-4659-ols-4660) is authoritative for the HubConfig wire API. This document describes the hub implementation and the handoff to OLS; it does not define the per-run cleanup evidence protocol.
 
 ## Activation and inventory
 
@@ -8,9 +8,9 @@ Creating the cluster-scoped singleton `HubConfig/cluster` requests activation; d
 
 On a supported platform, an active object requests normal operation; an absent or terminating object never authorizes enrollment. Known unsupported platforms do not start normal runtime. Unknown support is retryable and never establishes teardown intent. Platform uncertainty is not an alternative to the explicit deletion and acknowledgement checks below. Workflow execution independently requires an unsuspended AgenticOLSConfig.
 
-## Status proposal
+## Status contract
 
-Enable the status subresource. Model `status.conditions` as `[]metav1.Condition`, a list-map keyed by `type`. Proposed condition types and owners:
+Enable the status subresource. Model `status.conditions` as `[]metav1.Condition`, a list-map keyed by `type`. Condition types and owners:
 
 | Type | Writer | Meaning |
 | --- | --- | --- |
