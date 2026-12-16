@@ -40,6 +40,9 @@ import (
 
 func discoveryScheme() *runtime.Scheme {
 	s := newTestScheme()
+	engine := schema.GroupVersion{Group: "multicluster.openshift.io", Version: "v1"}
+	s.AddKnownTypeWithName(engine.WithKind("MultiClusterEngine"), &unstructured.Unstructured{})
+	s.AddKnownTypeWithName(engine.WithKind("MultiClusterEngineList"), &unstructured.UnstructuredList{})
 	s.AddKnownTypeWithName(
 		schema.GroupVersionKind{Group: "cluster.open-cluster-management.io", Version: "v1", Kind: "ManagedClusterList"},
 		&unstructured.UnstructuredList{},
@@ -151,7 +154,7 @@ func existingMSA(namespace string) *unstructured.Unstructured {
 }
 
 func newDiscoveryReconciler(hubClient client.Client, apiReader client.Reader) *controller.MCEDiscoveryReconciler {
-	return controller.NewMCEDiscoveryReconciler(hubClient, apiReader, "openshift-lightspeed")
+	return controller.NewMCEDiscoveryReconciler(hubClient, apiReader)
 }
 
 var _ = Describe("MCEDiscoveryReconciler", func() {
@@ -182,7 +185,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
 		Expect(hc.UID).To(Equal(types.UID("original")))
 		Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)).To(BeTrue())
-	}, Entry("ManagedCluster", "ManagedCluster"), Entry("ManifestWork", "ManifestWork"), Entry("ManagedServiceAccount", "ManagedServiceAccount"))
+	}, Entry("MultiClusterEngine", "MultiClusterEngine"), Entry("ManagedCluster", "ManagedCluster"), Entry("ManifestWork", "ManifestWork"), Entry("ManagedServiceAccount", "ManagedServiceAccount"))
 
 	It("retries a stale discovery status write without overwriting OLS status", func() {
 		hc := mceHubConfigWithSelector(nil)
@@ -211,6 +214,34 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		for _, typ := range []string{hubv1alpha1.ConditionDiscoveryReady, hubv1alpha1.ConditionControllerAvailable} {
 			Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, typ)).To(BeTrue())
 		}
+	})
+
+	It("retains existing access on inventory failure and discovers a later selector match", func() {
+		hc := mceHubConfigWithSelector(map[string]string{"fleet": "on"})
+		prior := discoverySpoke("prior", "https://api.prior.example.com:6443")
+		msa := existingMSA("prior")
+		c := fake.NewClientBuilder().WithScheme(discoveryScheme()).WithObjects(hc, prior, msa).WithStatusSubresource(hc, prior).Build()
+		fail := true
+		reader := interceptor.NewClient(c, interceptor.Funcs{List: func(ctx context.Context, base client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if fail && list.GetObjectKind().GroupVersionKind().Kind == "ManagedClusterList" {
+				return apierrors.NewServiceUnavailable("inventory unavailable")
+			}
+			return base.List(ctx, list, opts...)
+		}})
+		r := newDiscoveryReconciler(c, reader)
+		_, err := r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).To(HaveOccurred())
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
+		Expect(meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady).Reason).To(Equal("InventoryReadFailed"))
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(prior), prior)).To(Succeed())
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(msa), msa)).To(Succeed())
+		fail = false
+		_, err = r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Create(ctx, managedCluster("future", "https://api.future.example.com:6443", map[string]string{"fleet": "on"}))).To(Succeed())
+		_, err = r.Reconcile(ctx, ctrl.Request{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Get(ctx, client.ObjectKey{Name: "future"}, &hubv1alpha1.SpokeCluster{})).To(Succeed())
 	})
 
 	It("reports an empty inventory as ready while preserving operator availability", func() {

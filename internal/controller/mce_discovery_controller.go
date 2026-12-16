@@ -89,9 +89,8 @@ var managedClusterGVK = schema.GroupVersionKind{
 // SpokeCluster CRs for clusters matching the HubConfig MCE selector.
 // It uses a singleton reconcile key for full inventory snapshot reconciliation.
 type MCEDiscoveryReconciler struct {
-	client            client.Client
-	apiReader         client.Reader // uncached reader for ManagedCluster operations
-	operatorNamespace string
+	client    client.Client
+	apiReader client.Reader // uncached reader for ManagedCluster operations
 
 	// Lazy ManagedCluster watch registration. The watch is registered
 	// only after confirming the ManagedCluster API exists, avoiding
@@ -106,12 +105,11 @@ type MCEDiscoveryReconciler struct {
 func NewMCEDiscoveryReconciler(
 	hubClient client.Client,
 	apiReader client.Reader,
-	operatorNamespace string,
+
 ) *MCEDiscoveryReconciler {
 	return &MCEDiscoveryReconciler{
-		client:            hubClient,
-		apiReader:         apiReader,
-		operatorNamespace: operatorNamespace,
+		client:    hubClient,
+		apiReader: apiReader,
 	}
 }
 
@@ -142,6 +140,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 
 	// These APIs are required even if the inventory currently has no spokes.
 	for _, gvk := range []schema.GroupVersionKind{
+		{Group: "multicluster.openshift.io", Version: "v1", Kind: "MultiClusterEngine"},
 		{Group: msaGroup, Version: msaVersion, Kind: msaKind},
 		{Group: manifestWorkGroup, Version: manifestWorkVersion, Kind: manifestWorkKind},
 	} {

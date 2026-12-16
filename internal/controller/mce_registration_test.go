@@ -56,8 +56,6 @@ var _ = Describe("MCE registration", func() {
 		const name, ns = "spoke-east", "openshift-lightspeed"
 		scheme := discoveryScheme()
 		gv := schema.GroupVersion{Group: "multicluster.openshift.io", Version: "v1"}
-		scheme.AddKnownTypeWithName(gv.WithKind("MultiClusterEngineList"), &unstructured.UnstructuredList{})
-		scheme.AddKnownTypeWithName(gv.WithKind("MultiClusterEngine"), &unstructured.Unstructured{})
 		engine := &unstructured.Unstructured{}
 		engine.SetGroupVersionKind(gv.WithKind("MultiClusterEngine"))
 		engine.SetName("engine")
