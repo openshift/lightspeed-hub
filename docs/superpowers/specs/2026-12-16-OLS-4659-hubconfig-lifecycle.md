@@ -1,6 +1,6 @@
 # OLS-4659: HubConfig activation and lifecycle contract
 
-The [parent fleet contract](https://github.com/openshift/ols/blob/49c26a1198efd0b74f5df1556e7f1097f709566e/.ai/spec/what/multicluster-ops.md#shared-interfaces-and-delivery-ownership-planned-ols-4659-ols-4660) is authoritative for the HubConfig wire API. This document describes the hub implementation and the handoff to OLS; it does not define the per-run cleanup evidence protocol.
+The [parent fleet contract](https://github.com/openshift/ols/blob/33b59ea20f1c461707dbb29e7e27ef36f41bb7e6/.ai/spec/what/multicluster-ops.md#shared-interfaces-and-delivery-ownership-planned-ols-4659-ols-4660) is authoritative for the HubConfig wire API. This document describes the hub implementation and the handoff to OLS; it does not define the per-run cleanup evidence protocol.
 
 ## Activation and inventory
 
