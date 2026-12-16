@@ -383,7 +383,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(err).To(HaveOccurred())
 	})
 
-	It("should delete SpokeCluster and MSA when ManagedCluster is removed", func() {
+	It("should retain SpokeCluster and MSA when ManagedCluster is removed", func() {
 		// Start with a discovery-owned SpokeCluster, its MSA, and RBAC ManifestWork
 		existingSpoke := discoverySpoke("spoke-1", "https://api.spoke-1.example.com:6443")
 		msa := existingMSA("spoke-1")
@@ -401,7 +401,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 			WithObjects(hc, existingSpoke, msa, rbacMW).
 			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 			Build()
-		// No ManagedClusters — spoke-1 should be deleted
+		// No ManagedClusters — spoke-1 must survive for drain
 		apiReader := fake.NewClientBuilder().WithScheme(scheme).Build()
 
 		reconciler := newDiscoveryReconciler(hubClient, apiReader)
@@ -411,24 +411,24 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 
-		// SpokeCluster should be deleted
+		// SpokeCluster must survive for drain
 		var sc hubv1alpha1.SpokeCluster
 		err = hubClient.Get(ctx, types.NamespacedName{Name: "spoke-1"}, &sc)
 		Expect(client.IgnoreNotFound(err)).To(Succeed())
-		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
 
-		// MSA should be deleted
+		// MSA must survive for drain
 		_, err = getMSA(hubClient, "spoke-1", credential.MSAName)
-		Expect(err).To(HaveOccurred(), "MSA should be deleted when SpokeCluster is removed")
+		Expect(err).NotTo(HaveOccurred(), "MSA must survive for drain when SpokeCluster is removed")
 
-		// RBAC ManifestWork should be deleted
+		// RBAC ManifestWork must survive for drain
 		var mw unstructured.Unstructured
 		mw.SetGroupVersionKind(mwGVK)
 		err = hubClient.Get(ctx, types.NamespacedName{Name: "lightspeed-hub-msa-rbac", Namespace: "spoke-1"}, &mw)
-		Expect(err).To(HaveOccurred(), "RBAC ManifestWork should be deleted")
+		Expect(err).NotTo(HaveOccurred(), "RBAC ManifestWork must survive for drain")
 	})
 
-	It("should delete SpokeCluster when labels no longer match", func() {
+	It("should retain SpokeCluster when labels no longer match", func() {
 		existingSpoke := discoverySpoke("spoke-1", "https://api.spoke-1.example.com:6443")
 		// ManagedCluster no longer has the matching label
 		mc := managedCluster("spoke-1", "https://api.spoke-1.example.com:6443",
@@ -453,7 +453,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		var sc hubv1alpha1.SpokeCluster
 		err = hubClient.Get(ctx, types.NamespacedName{Name: "spoke-1"}, &sc)
 		Expect(client.IgnoreNotFound(err)).To(Succeed())
-		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("should update SpokeCluster API server when ManagedCluster URL changes", func() {
@@ -641,7 +641,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(scList.Items[0].Name).To(Equal("spoke-1"))
 	})
 
-	It("should handle selector change by removing non-matching spokes", func() {
+	It("should handle selector change without revoking non-matching spokes", func() {
 		mc1 := managedCluster("spoke-1", "https://api.spoke-1.example.com:6443",
 			map[string]string{"lightspeed-enabled": "true"})
 		mc2 := managedCluster("spoke-2", "https://api.spoke-2.example.com:6443",
@@ -667,14 +667,14 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 
-		// spoke-1 should remain, spoke-2 should be deleted
+		// spoke-1 should remain, spoke-2 remains until drain completes
 		var sc1 hubv1alpha1.SpokeCluster
 		Expect(hubClient.Get(ctx, types.NamespacedName{Name: "spoke-1"}, &sc1)).To(Succeed())
 
 		var sc2 hubv1alpha1.SpokeCluster
 		err = hubClient.Get(ctx, types.NamespacedName{Name: "spoke-2"}, &sc2)
 		Expect(client.IgnoreNotFound(err)).To(Succeed())
-		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("should not delete manual SpokeClusters when not in desired set", func() {

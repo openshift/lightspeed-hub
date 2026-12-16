@@ -713,7 +713,7 @@ current-context: spoke
 			Expect(readyCond.Reason).To(Equal(reasonCredentialSourceMismatch))
 		})
 
-		It("should clean up resources when HubConfig is removed", func() {
+		It("should retain resources when HubConfig is removed", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke")
 			standingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
@@ -759,12 +759,12 @@ current-context: spoke
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(BeZero())
 
-			// Standing kubeconfig should be deleted
+			// Preserve credentials for pending drain.
 			var secret corev1.Secret
 			err = hubClient.Get(ctx, types.NamespacedName{
 				Name: "spoke-kubeconfig-test-spoke", Namespace: testNamespace,
 			}, &secret)
-			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 

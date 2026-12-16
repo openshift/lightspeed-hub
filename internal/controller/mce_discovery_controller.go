@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -99,6 +100,7 @@ type MCEDiscoveryReconciler struct {
 	watchRegistered bool
 	ctrlRef         ctrlcontroller.Controller
 	cacheRef        cache.Cache
+	recorder        record.EventRecorder
 }
 
 func NewMCEDiscoveryReconciler(
@@ -164,13 +166,6 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 	// Register ManagedCluster watch lazily on first successful List
 	r.tryRegisterWatch(ctx)
 
-	// Get the selector from HubConfig
-	selector := hubConfig.Spec.MCE
-	var matchLabels map[string]string
-	if selector != nil && selector.Selector != nil {
-		matchLabels = selector.Selector.MatchLabels
-	}
-
 	// List existing discovery-owned SpokeCluster CRs first so we can
 	// preserve enrolled spokes whose API config is temporarily unavailable.
 	var spokeList hubv1alpha1.SpokeClusterList
@@ -191,22 +186,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		mc := &mcList.Items[i]
 		name := mc.GetName()
 
-		// A detaching cluster must not be re-enrolled. Removing it from the
-		// desired set starts SpokeCluster deprovision while the MSA token is valid.
-		if mc.GetDeletionTimestamp() != nil {
-			logger.V(1).Info("Skipping terminating ManagedCluster", "managedCluster", name)
-			continue
-		}
-
-		// Exclude the hub self-import (local-cluster=true)
-		mcLabels := mc.GetLabels()
-		if mcLabels[localClusterLabel] == "true" {
-			logger.V(2).Info("Skipping hub self-import", "managedCluster", name)
-			continue
-		}
-
-		// Apply selector filter
-		if !matchesSelector(mcLabels, matchLabels) {
+		if !eligibleManagedCluster(mc, &hubConfig) {
 			continue
 		}
 
@@ -267,6 +247,9 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 			var existingManual hubv1alpha1.SpokeCluster
 			if err := r.client.Get(ctx, client.ObjectKey{Name: name}, &existingManual); err == nil {
 				// Same-name CR exists without the discovery label — collision
+				if r.recorder != nil {
+					r.recorder.Eventf(&hubConfig, corev1.EventTypeWarning, "RegistrationConflict", "Delete unowned SpokeCluster %q to allow ManagedCluster discovery to retry", name)
+				}
 				logger.Error(nil, "Cannot create discovery SpokeCluster: name collision with existing CR",
 					"managedCluster", name, "existingLabels", existingManual.Labels)
 				continue
@@ -314,19 +297,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		}
 	}
 
-	// Delete discovery SpokeClusters no longer in the desired set.
-	for name, sc := range existing {
-		if _, ok := desired[name]; !ok {
-			if sc.DeletionTimestamp.IsZero() {
-				if err := r.client.Delete(ctx, sc); err != nil && !apierrors.IsNotFound(err) {
-					errs = append(errs, fmt.Errorf("deleting SpokeCluster %q: %w", name, err))
-				} else {
-					logger.Info("Initiated SpokeCluster deletion, waiting for finalizer", "spoke", name)
-				}
-			}
-		}
-	}
-
+	// Exclusion stops new provisioning. Only the drain coordinator may remove existing registrations.
 	if err := r.cleanupOrphanedCompanions(ctx); err != nil {
 		errs = append(errs, err)
 	}
@@ -676,6 +647,16 @@ type discoveredSpoke struct {
 
 // matchesSelector checks if a ManagedCluster's labels match the selector.
 // A nil or empty selector matches everything.
+func eligibleManagedCluster(mc *unstructured.Unstructured, hc *hubv1alpha1.HubConfig) bool {
+	if mc.GetDeletionTimestamp() != nil || mc.GetLabels()[localClusterLabel] == "true" {
+		return false
+	}
+	if hc.Spec.MCE == nil || hc.Spec.MCE.Selector == nil {
+		return true
+	}
+	return matchesSelector(mc.GetLabels(), hc.Spec.MCE.Selector.MatchLabels)
+}
+
 func matchesSelector(mcLabels, matchLabels map[string]string) bool {
 	if len(matchLabels) == 0 {
 		return true
@@ -757,11 +738,8 @@ func (r *MCEDiscoveryReconciler) mapHubConfigToSingleton(_ context.Context, _ cl
 }
 
 func (r *MCEDiscoveryReconciler) mapSpokeClusterToSingleton(_ context.Context, obj client.Object) []reconcile.Request {
-	// Only trigger for discovery-owned SpokeClusters
-	if obj.GetLabels()[credential.MCEManagedByLabel] == credential.MCEManagedByValue {
-		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: singletonKey}}}
-	}
-	return nil
+	// Deleting an unowned collision must also wake discovery.
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: singletonKey}}}
 }
 
 // +kubebuilder:rbac:groups=hub.openshift.io,resources=spokeclusters,verbs=get;list;watch;create;update;delete
@@ -789,6 +767,7 @@ func (r *MCEDiscoveryReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// Store references for lazy ManagedCluster watch registration
 	r.ctrlRef = ctrlInstance
 	r.cacheRef = mgr.GetCache()
+	r.recorder = mgr.GetEventRecorderFor("mce-discovery") //nolint:staticcheck // Match spoke controller event recording.
 
 	return nil
 }

@@ -134,7 +134,7 @@ func TestReaderConfigurationReconciles(t *testing.T) {
 		t.Fatal(err)
 	}
 	reconcile(true)
-	// HubConfig removal cleans custom bindings without consulting the now-unsafe role.
+	// Missing inventory does not authorize revoking bindings before drain.
 	if err := hubClient.Delete(ctx, hc); err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +142,8 @@ func TestReaderConfigurationReconciles(t *testing.T) {
 	if err := spokeClient.List(ctx, &bindings, client.MatchingLabels{provisioner.ReaderOwnerLabel: string(sc.UID)}); err != nil {
 		t.Fatal(err)
 	}
-	if len(bindings.Items) != 0 {
-		t.Fatal("HubConfig cleanup retained custom bindings")
+	if len(bindings.Items) == 0 {
+		t.Fatal("missing HubConfig revoked custom bindings before drain")
 	}
 	if err := spokeClient.Get(ctx, client.ObjectKeyFromObject(role), role); err != nil {
 		t.Fatal("cleanup deleted administrator role")

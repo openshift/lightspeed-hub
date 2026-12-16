@@ -190,6 +190,21 @@ func (r *SpokeClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			fmt.Sprintf("credential source does not match clusterRegistryMode %q", hubConfig.Spec.ClusterRegistryMode))
 	}
 
+	if hubConfig.Spec.ClusterRegistryMode == hubv1alpha1.ClusterRegistryModeMCE {
+		if sc.Labels[credential.MCEManagedByLabel] != credential.MCEManagedByValue {
+			return r.unmanageSpoke(ctx, &sc, "NotDiscoveryOwned", "Registration is not discovery-owned; delete it to allow discovery to retry")
+		}
+		mc := &unstructured.Unstructured{}
+		mc.SetGroupVersionKind(managedClusterGVK)
+		err := r.client.Get(ctx, client.ObjectKey{Name: sc.Name}, mc)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("checking ManagedCluster eligibility: %w", err)
+		}
+		if err != nil || !eligibleManagedCluster(mc, &hubConfig) || sc.Spec.CredentialSource.MCE.ManagedClusterName != sc.Name {
+			return r.unmanageSpoke(ctx, &sc, "NotEligible", "Registration has no eligible same-name ManagedCluster")
+		}
+	}
+
 	// Get credentials
 	cfg, err := r.credentialSource.GetRESTConfig(ctx, &sc)
 	if err != nil {
@@ -396,8 +411,7 @@ func (r *SpokeClusterReconciler) unmanageSpoke(ctx context.Context, sc *hubv1alp
 	log := log.FromContext(ctx)
 	log.Info("Unmanaging spoke", "spoke", sc.Name, "reason", reason)
 
-	r.cleanupSpokeResources(ctx, sc)
-
+	// Gate new provisioning without revoking credentials needed by admitted work.
 	r.setCondition(sc, conditionTypeReady, metav1.ConditionFalse, reason, message)
 	meta.RemoveStatusCondition(&sc.Status.Conditions, conditionTypeConnected)
 	meta.RemoveStatusCondition(&sc.Status.Conditions, conditionTypeProvisioned)
