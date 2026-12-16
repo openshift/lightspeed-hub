@@ -573,6 +573,21 @@ type discoveredSpoke struct {
 
 // matchesSelector checks if a ManagedCluster's labels match the selector.
 // A nil or empty selector matches everything.
+func eligibleRegistration(ctx context.Context, inventory client.Reader, sc *hubv1alpha1.SpokeCluster, hc *hubv1alpha1.HubConfig) (bool, error) {
+	if !sc.DeletionTimestamp.IsZero() || !hc.DeletionTimestamp.IsZero() || sc.Labels[credential.MCEManagedByLabel] != credential.MCEManagedByValue {
+		return false, nil
+	}
+	mc := &unstructured.Unstructured{}
+	mc.SetGroupVersionKind(managedClusterGVK)
+	if err := inventory.Get(ctx, client.ObjectKey{Name: sc.Name}, mc); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("checking ManagedCluster eligibility: %w", err)
+	}
+	return eligibleManagedCluster(mc, hc), nil
+}
+
 func eligibleManagedCluster(mc *unstructured.Unstructured, hc *hubv1alpha1.HubConfig) bool {
 	if mc.GetDeletionTimestamp() != nil || mc.GetLabels()[localClusterLabel] == "true" {
 		return false

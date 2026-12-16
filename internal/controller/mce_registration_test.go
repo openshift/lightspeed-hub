@@ -12,10 +12,46 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	hub "github.com/openshift/lightspeed-hub/api/v1alpha1"
+	"github.com/openshift/lightspeed-hub/internal/controller"
 	"github.com/openshift/lightspeed-hub/internal/credential"
 )
 
 var _ = Describe("MCE registration", func() {
+	DescribeTable("does not read credentials or remove standing access when enrollment is gated", func(state string) {
+		sc := newSpokeClusterWithFinalizer("east")
+		hc := mceHubConfigWithSelector(map[string]string{"fleet": "on"})
+		mc := managedCluster(sc.Name, sc.Spec.APIServer, map[string]string{"fleet": "on"})
+		now := metav1.Now()
+		switch state {
+		case "unowned":
+			sc.Labels = nil
+		case "self":
+			mc.SetLabels(map[string]string{"local-cluster": "true", "fleet": "on"})
+		case "excluded":
+			mc.SetLabels(nil)
+		case "detaching":
+			mc.SetFinalizers([]string{"test.io/hold"})
+			mc.SetDeletionTimestamp(&now)
+		case "terminating hub":
+			hc.Finalizers = []string{"test.io/hold"}
+			hc.DeletionTimestamp = &now
+		}
+		standing := standingSecret(sc.Name, "ns")
+		objects := []client.Object{sc, standing}
+		if state != "missing cluster" {
+			objects = append(objects, mc)
+		}
+		if state != "absent hub" {
+			objects = append(objects, hc)
+		}
+		c := fake.NewClientBuilder().WithScheme(discoveryScheme()).WithObjects(objects...).WithStatusSubresource(sc, hc).Build()
+		// No credential source: an unexpected read fails the test immediately.
+		r := controller.NewSpokeClusterReconciler(c, discoveryScheme(), nil, "ns")
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sc)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(standing), &corev1.Secret{})).To(Succeed())
+	}, Entry("unowned", "unowned"), Entry("missing cluster", "missing cluster"), Entry("self", "self"), Entry("excluded", "excluded"), Entry("detaching", "detaching"), Entry("terminating hub", "terminating hub"), Entry("absent hub", "absent hub"))
+
 	It("uses discovery and the MSA token to generate credentials without a registration Secret", func() {
 		const name, ns = "spoke-east", "openshift-lightspeed"
 		scheme := discoveryScheme()

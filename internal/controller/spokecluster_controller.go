@@ -78,6 +78,7 @@ const (
 
 type SpokeClusterReconciler struct {
 	client            client.Client
+	inventory         client.Reader
 	scheme            *runtime.Scheme
 	credentialSource  credential.CredentialSource
 	operatorNamespace string
@@ -92,6 +93,7 @@ type SpokeClusterReconciler struct {
 func NewSpokeClusterReconciler(hubClient client.Client, scheme *runtime.Scheme, credSource credential.CredentialSource, operatorNamespace string) *SpokeClusterReconciler {
 	return &SpokeClusterReconciler{
 		client:                  hubClient,
+		inventory:               hubClient,
 		scheme:                  scheme,
 		credentialSource:        credSource,
 		operatorNamespace:       operatorNamespace,
@@ -175,7 +177,7 @@ func (r *SpokeClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	// Check HubConfig exists and is not being deleted
 	var hubConfig hubv1alpha1.HubConfig
-	if err := r.client.Get(ctx, client.ObjectKey{Name: "cluster"}, &hubConfig); err != nil {
+	if err := r.inventory.Get(ctx, client.ObjectKey{Name: "cluster"}, &hubConfig); err != nil {
 		if apierrors.IsNotFound(err) {
 			return r.unmanageSpoke(ctx, &sc, reasonHubConfigMissing, "HubConfig 'cluster' not found")
 		}
@@ -188,14 +190,14 @@ func (r *SpokeClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if sc.Labels[credential.MCEManagedByLabel] != credential.MCEManagedByValue {
 		return r.unmanageSpoke(ctx, &sc, "NotDiscoveryOwned", "Registration is not discovery-owned; delete it to allow discovery to retry")
 	}
-	mc := &unstructured.Unstructured{}
-	mc.SetGroupVersionKind(managedClusterGVK)
-	err := r.client.Get(ctx, client.ObjectKey{Name: sc.Name}, mc)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return ctrl.Result{}, fmt.Errorf("checking ManagedCluster eligibility: %w", err)
+	eligible, err := eligibleRegistration(ctx, r.inventory, &sc, &hubConfig)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
-	if err != nil || !eligibleManagedCluster(mc, &hubConfig) {
-		return r.unmanageSpoke(ctx, &sc, "NotEligible", "Registration has no eligible same-name ManagedCluster")
+	if !eligible {
+		_, err := r.unmanageSpoke(ctx, &sc, "NotEligible", "Registration has no eligible same-name ManagedCluster")
+		// A later inventory label change need not change the registration spec.
+		return ctrl.Result{RequeueAfter: time.Minute}, err
 	}
 
 	// Get credentials
@@ -265,7 +267,9 @@ func (r *SpokeClusterReconciler) reconcileDelete(ctx context.Context, sc *hubv1a
 		return ctrl.Result{}, nil
 	}
 
-	r.cleanupSpokeResources(ctx, sc)
+	if sc.Labels[credential.MCEManagedByLabel] == credential.MCEManagedByValue {
+		r.cleanupSpokeResources(ctx, sc)
+	}
 
 	controllerutil.RemoveFinalizer(sc, spokeClusterFinalizer)
 	if err := r.client.Update(ctx, sc); err != nil {
@@ -742,6 +746,7 @@ func (r *SpokeClusterReconciler) mapHubConfigToSpokeClusters(ctx context.Context
 }
 
 func (r *SpokeClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.inventory = mgr.GetAPIReader()
 	r.recorder = mgr.GetEventRecorderFor("spokecluster-controller") //nolint:staticcheck // Using old events API for consistency
 	return ctrl.NewControllerManagedBy(mgr).
 		// Filter status-only updates to avoid a reconcile loop, but allow
