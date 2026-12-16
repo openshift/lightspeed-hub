@@ -301,6 +301,9 @@ func (r *SpokeClusterReconciler) ensureStandingKubeconfig(ctx context.Context, c
 	if err := r.client.Get(ctx, secretKey, &existingSecret); err != nil {
 		return fmt.Errorf("%w: %w", ErrGettingStandingKubeconfig, err)
 	}
+	if !metav1.IsControlledBy(&existingSecret, sc) {
+		return fmt.Errorf("standing credential %s is not owned by registration %q", secretKey, sc.Name)
+	}
 	dataChanged := !bytes.Equal(existingSecret.Data[credential.KubeconfigKey], standingSecret.Data[credential.KubeconfigKey])
 	ownerChanged := !ownerRefsEqual(existingSecret.OwnerReferences, standingSecret.OwnerReferences)
 	if dataChanged || ownerChanged {
@@ -330,7 +333,7 @@ func (r *SpokeClusterReconciler) cleanupSpokeResources(ctx context.Context, sc *
 	var standingSecret corev1.Secret
 	if err := r.client.Get(ctx, secretKey, &standingSecret); err == nil {
 		kubeconfigBytes, ok := standingSecret.Data[credential.KubeconfigKey]
-		if ok {
+		if ok && metav1.IsControlledBy(&standingSecret, sc) {
 			cfg, err := clientcmd.RESTConfigFromKubeConfig(kubeconfigBytes)
 			if err != nil {
 				logger.Error(err, "Failed to parse standing kubeconfig during cleanup")
@@ -364,28 +367,22 @@ func (r *SpokeClusterReconciler) cleanupSpokeResources(ctx context.Context, sc *
 			"Spoke-side cleanup failed (check operator logs for details); hub-side cleanup proceeded")
 	}
 
-	// Always attempt to delete the standing kubeconfig Secret
-	secret := &corev1.Secret{}
-	secret.Name = secretKey.Name
-	secret.Namespace = secretKey.Namespace
-	if err := r.client.Delete(ctx, secret); err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Error(err, "Failed to delete standing kubeconfig during cleanup")
+	// Never delete a same-name foreign Secret or its replacement after a read.
+	for _, name := range []string{secretKey.Name, credential.AdapterCredentialName(sc.Name)} {
+		key := client.ObjectKey{Name: name, Namespace: r.operatorNamespace}
+		var secret corev1.Secret
+		if err := r.client.Get(ctx, key, &secret); err != nil {
+			if !apierrors.IsNotFound(err) {
+				logger.Error(err, "Reading credential during cleanup", "secret", name)
+			}
+			continue
 		}
-	} else {
-		logger.Info("Deleted standing kubeconfig", "secret", secretKey.Name)
-	}
-
-	// Delete adapter credential Secret (also has owner reference for auto-GC)
-	adapterSecret := &corev1.Secret{}
-	adapterSecret.Name = credential.AdapterCredentialName(sc.Name)
-	adapterSecret.Namespace = r.operatorNamespace
-	if err := r.client.Delete(ctx, adapterSecret); err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Error(err, "Failed to delete adapter credential Secret during cleanup")
+		if !metav1.IsControlledBy(&secret, sc) {
+			continue
 		}
-	} else {
-		logger.Info("Deleted adapter credential Secret", "secret", adapterSecret.Name)
+		if err := r.client.Delete(ctx, &secret, client.Preconditions{UID: &secret.UID, ResourceVersion: &secret.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
+			logger.Error(err, "Deleting credential during cleanup", "secret", name)
+		}
 	}
 
 	// Restart adapter to pick up the target set change
@@ -440,6 +437,9 @@ func (r *SpokeClusterReconciler) loadStandingKubeconfig(ctx context.Context, sc 
 	var secret corev1.Secret
 	if err := r.client.Get(ctx, secretKey, &secret); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReadingStandingKubeconfig, err)
+	}
+	if !metav1.IsControlledBy(&secret, sc) {
+		return nil, fmt.Errorf("standing credential %s is not owned by registration %q", secretKey, sc.Name)
 	}
 	kubeconfigBytes, ok := secret.Data[credential.KubeconfigKey]
 	if !ok {
@@ -595,6 +595,9 @@ func (r *SpokeClusterReconciler) readExistingTokenAndExpiry(ctx context.Context,
 	if err := r.client.Get(ctx, secretKey, &existing); err != nil {
 		return "", time.Time{}, false
 	}
+	if !metav1.IsControlledBy(&existing, sc) {
+		return "", time.Time{}, false
+	}
 	tokenBytes := existing.Data[credential.TokenKey]
 	if len(tokenBytes) == 0 {
 		return "", time.Time{}, false
@@ -654,6 +657,9 @@ func (r *SpokeClusterReconciler) ensureAdapterCredentialSecret(ctx context.Conte
 	secretKey := client.ObjectKey{Name: adapterSecret.Name, Namespace: adapterSecret.Namespace}
 	if err := r.client.Get(ctx, secretKey, &existing); err != nil {
 		return fmt.Errorf("%w: %w", ErrGettingAdapterCredential, err)
+	}
+	if !metav1.IsControlledBy(&existing, sc) {
+		return fmt.Errorf("adapter credential %s is not owned by registration %q", secretKey, sc.Name)
 	}
 	dataChanged := !bytes.Equal(existing.Data[credential.AlertmanagerURLKey], adapterSecret.Data[credential.AlertmanagerURLKey]) ||
 		!bytes.Equal(existing.Data[credential.TokenKey], adapterSecret.Data[credential.TokenKey]) ||

@@ -102,7 +102,7 @@ func spokeIngressCAConfigMap() *corev1.ConfigMap {
 	}
 }
 
-func newReconcilerWithAdapterSupport(hubClient client.Client, credSource *fakeCredentialSource, spokeClient client.Client, ns string) *controller.SpokeClusterReconciler {
+func newReconcilerWithAdapterSupport(hubClient client.Client, credSource credential.CredentialSource, spokeClient client.Client, ns string) *controller.SpokeClusterReconciler {
 	if spokeClient != nil {
 		for _, name := range []string{"cluster-reader", "cluster-monitoring-view"} {
 			role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, Verbs: []string{"get", "list", "watch"}}}}
@@ -369,8 +369,9 @@ var _ = Describe("SpokeClusterReconciler", func() {
 			// Create standing kubeconfig Secret
 			standingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      credential.StandingKubeconfigName(sc.Name),
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            credential.StandingKubeconfigName(sc.Name),
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					credential.KubeconfigKey: []byte(`
@@ -434,8 +435,9 @@ current-context: spoke
 			// Create standing kubeconfig Secret
 			standingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      credential.StandingKubeconfigName(sc.Name),
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            credential.StandingKubeconfigName(sc.Name),
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					credential.KubeconfigKey: []byte(`
@@ -711,8 +713,9 @@ current-context: spoke
 			sc := newSpokeClusterWithFinalizer("test-spoke")
 			standingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      "spoke-kubeconfig-test-spoke",
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            "spoke-kubeconfig-test-spoke",
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					"kubeconfig": []byte(`apiVersion: v1
@@ -768,8 +771,9 @@ current-context: spoke
 
 			standingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      credential.StandingKubeconfigName(sc.Name),
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            credential.StandingKubeconfigName(sc.Name),
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					credential.KubeconfigKey: []byte(`
@@ -838,8 +842,9 @@ current-context: spoke
 
 			standingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      credential.StandingKubeconfigName(sc.Name),
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            credential.StandingKubeconfigName(sc.Name),
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					credential.KubeconfigKey: []byte(`
@@ -1056,8 +1061,9 @@ current-context: spoke
 			freshExpiry := time.Now().Add(20 * time.Hour).UTC().Format(time.RFC3339)
 			existingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      credential.AdapterCredentialName(sc.Name),
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            credential.AdapterCredentialName(sc.Name),
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					credential.TokenKey:           []byte("existing-token"),
@@ -1106,8 +1112,9 @@ current-context: spoke
 			nearExpiryTime := time.Now().Add(1 * time.Hour).UTC().Format(time.RFC3339)
 			existingSecret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      credential.AdapterCredentialName(sc.Name),
-					Namespace: testNamespace,
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(sc, hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+					Name:            credential.AdapterCredentialName(sc.Name),
+					Namespace:       testNamespace,
 				},
 				Data: map[string][]byte{
 					credential.TokenKey:           []byte("old-token"),

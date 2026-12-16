@@ -94,6 +94,9 @@ func (h *SpokeHealthHandler) checkSpoke(ctx context.Context, sc *hubv1alpha1.Spo
 		return
 	}
 
+	if !metav1.IsControlledBy(&secret, sc) {
+		return
+	}
 	kubeconfigBytes, ok := secret.Data[credential.KubeconfigKey]
 	if !ok {
 		logger.Info("Standing kubeconfig Secret missing kubeconfig key", "secret", secretKey.Name)

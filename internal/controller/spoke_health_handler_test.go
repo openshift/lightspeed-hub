@@ -41,8 +41,9 @@ current-context: spoke
 func standingSecret(name, namespace string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      credential.StandingKubeconfigName(name),
-			Namespace: namespace,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(newSpokeCluster(name), hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+			Name:            credential.StandingKubeconfigName(name),
+			Namespace:       namespace,
 		},
 		Data: map[string][]byte{
 			credential.KubeconfigKey: testKubeconfig,
