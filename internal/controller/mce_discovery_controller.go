@@ -129,13 +129,6 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		return ctrl.Result{}, nil
 	}
 
-	if hubConfig.Spec.ClusterRegistryMode != hubv1alpha1.ClusterRegistryModeMCE {
-		// Not in MCE mode. Revoke MSA credentials and spoke RBAC from any
-		// prior MCE phase. SpokeCluster CRs are left in place; the
-		// SpokeCluster controller unmanages them via CredentialSourceMismatch.
-		return ctrl.Result{}, r.cleanupAllDiscoveryCompanions(ctx)
-	}
-
 	// List ManagedClusters via uncached reader
 	mcList := &unstructured.UnstructuredList{}
 	mcList.SetGroupVersionKind(schema.GroupVersionKind{
@@ -547,57 +540,6 @@ func (r *MCEDiscoveryReconciler) deleteMSA(ctx context.Context, managedClusterNa
 	}
 	if err := r.client.Delete(ctx, &msa); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("deleting ManagedServiceAccount %s/%s: %w", managedClusterName, credential.MSAName, err)
-	}
-	return nil
-}
-
-// cleanupAllDiscoveryCompanions deletes discovery-owned ManifestWork and MSA
-// for each spoke, but only after the SpokeCluster controller has finished
-// unmanaging that spoke (indicated by the standing kubeconfig Secret being
-// gone). This ensures spoke-side deprovision can complete using the MSA
-// token before the ManifestWork RBAC is revoked.
-// Returns a non-nil error (triggering requeue) if any spoke still has a
-// standing kubeconfig and cannot be cleaned up yet.
-func (r *MCEDiscoveryReconciler) cleanupAllDiscoveryCompanions(ctx context.Context) error {
-	logger := log.FromContext(ctx)
-	msaList := &unstructured.UnstructuredList{}
-	msaList.SetGroupVersionKind(schema.GroupVersionKind{Group: msaGroup, Version: msaVersion, Kind: msaKind + "List"})
-	if err := r.client.List(ctx, msaList, client.MatchingLabels{
-		credential.MCEManagedByLabel: credential.MCEManagedByValue,
-	}); err != nil {
-		if meta.IsNoMatchError(err) {
-			return nil // MSA CRD not installed — nothing to clean up
-		}
-		return fmt.Errorf("listing discovery MSAs for companion cleanup: %w", err)
-	}
-	pending := 0
-	for i := range msaList.Items {
-		ns := msaList.Items[i].GetNamespace()
-		// Wait for the SpokeCluster controller to finish unmanaging before
-		// revoking credentials. The standing kubeconfig Secret is deleted as
-		// the last step of unmanageSpoke; its absence means cleanup is done.
-		var secret corev1.Secret
-		secretKey := client.ObjectKey{
-			Name:      credential.StandingKubeconfigName(ns),
-			Namespace: r.operatorNamespace,
-		}
-		if err := r.client.Get(ctx, secretKey, &secret); err == nil {
-			logger.Info("Standing kubeconfig still exists, deferring companion cleanup", "spoke", ns)
-			pending++
-			continue
-		} else if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("checking standing kubeconfig for spoke %q: %w", ns, err)
-		}
-		if err := r.deleteMSARBAC(ctx, ns, logger); err != nil {
-			return fmt.Errorf("deleting ManifestWork for spoke %q: %w", ns, err)
-		}
-		if err := r.deleteMSA(ctx, ns, logger); err != nil {
-			return fmt.Errorf("deleting MSA for spoke %q: %w", ns, err)
-		}
-		logger.Info("Cleaned up MCE companions after mode switch", "spoke", ns)
-	}
-	if pending > 0 {
-		return fmt.Errorf("%d spoke(s) still have standing kubeconfigs, requeueing", pending)
 	}
 	return nil
 }

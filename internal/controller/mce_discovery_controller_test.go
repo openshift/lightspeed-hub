@@ -525,31 +525,6 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(sc.Labels).NotTo(HaveKey(credential.MCEManagedByLabel))
 	})
 
-	It("should do nothing when HubConfig is in secret mode", func() {
-		mc := managedCluster("spoke-1", "https://api.spoke-1.example.com:6443", nil)
-		hc := defaultHubConfig() // secret mode
-
-		scheme := discoveryScheme()
-		hubClient := fake.NewClientBuilder().WithScheme(scheme).
-			WithObjects(hc).
-			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
-			Build()
-		apiReader := fake.NewClientBuilder().WithScheme(scheme).
-			WithObjects(mc).Build()
-
-		reconciler := newDiscoveryReconciler(hubClient, apiReader)
-
-		_, err := reconciler.Reconcile(ctx, ctrl.Request{
-			NamespacedName: types.NamespacedName{Name: "cluster"},
-		})
-		Expect(err).NotTo(HaveOccurred())
-
-		// No SpokeCluster should be created
-		var scList hubv1alpha1.SpokeClusterList
-		Expect(hubClient.List(ctx, &scList)).To(Succeed())
-		Expect(scList.Items).To(BeEmpty())
-	})
-
 	It("should not revoke spoke credentials when HubConfig is absent", func() {
 		existingSpoke := discoverySpoke("spoke-1", "https://api.spoke-1.example.com:6443")
 		msa := existingMSA("spoke-1")

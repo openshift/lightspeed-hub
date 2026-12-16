@@ -51,13 +51,13 @@ const (
 	conditionTypeProvisioned   = "Provisioned"
 	conditionTypeAdaptersReady = "AdaptersReady"
 
-	reasonHubConfigMissing         = "HubConfigMissing"
-	reasonCredentialSourceMismatch = "CredentialSourceMismatch"
-	reasonConnectionSucceeded      = "ConnectionSucceeded"
-	reasonConnectionFailed         = "ConnectionFailed"
-	reasonProvisioningSucceeded    = "ProvisioningSucceeded"
-	reasonCredentialError          = "CredentialError"
-	reasonAdaptersReady            = "AdaptersReady"
+	reasonHubConfigMissing = "HubConfigMissing"
+
+	reasonConnectionSucceeded   = "ConnectionSucceeded"
+	reasonConnectionFailed      = "ConnectionFailed"
+	reasonProvisioningSucceeded = "ProvisioningSucceeded"
+	reasonCredentialError       = "CredentialError"
+	reasonAdaptersReady         = "AdaptersReady"
 )
 
 // fakeCredentialSource is a mock CredentialSource for testing
@@ -133,8 +133,9 @@ func defaultHubConfig() *hubv1alpha1.HubConfig {
 func newSpokeCluster(name string) *hubv1alpha1.SpokeCluster {
 	return &hubv1alpha1.SpokeCluster{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: name,
-			UID:  types.UID("test-uid-" + name),
+			Name:   name,
+			Labels: map[string]string{credential.MCEManagedByLabel: credential.MCEManagedByValue},
+			UID:    types.UID("test-uid-" + name),
 		},
 		Spec: hubv1alpha1.SpokeClusterSpec{
 			APIServer: "https://api.spoke.example.com:6443",
@@ -179,8 +180,8 @@ var _ = Describe("SpokeClusterReconciler", func() {
 			sc := newSpokeCluster("test-spoke")
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -214,8 +215,8 @@ var _ = Describe("SpokeClusterReconciler", func() {
 				Build()
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -298,8 +299,8 @@ var _ = Describe("SpokeClusterReconciler", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke")
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -331,8 +332,8 @@ var _ = Describe("SpokeClusterReconciler", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke")
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -499,8 +500,8 @@ current-context: spoke
 			sc := newSpokeClusterDeleting("test-spoke")
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -548,8 +549,8 @@ current-context: spoke
 				Build()
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -609,8 +610,8 @@ current-context: spoke
 			sc := newSpokeClusterWithFinalizer("test-spoke")
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -680,9 +681,10 @@ current-context: spoke
 			Expect(readyCond.Reason).To(Equal(reasonHubConfigMissing))
 		})
 
-		It("should set Ready=False when credential source mismatches HubConfig mode", func() {
-			// SpokeCluster has secret credentials but HubConfig is in MCE mode
+		It("should set Ready=False on an unowned registration", func() {
+			// A manual registration must not be adopted.
 			sc := newSpokeClusterWithFinalizer("test-spoke")
+			sc.Labels = nil
 
 			mceHubConfig := &hubv1alpha1.HubConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
@@ -710,7 +712,7 @@ current-context: spoke
 			readyCond := meta.FindStatusCondition(updated.Status.Conditions, conditionTypeReady)
 			Expect(readyCond).NotTo(BeNil())
 			Expect(readyCond.Status).To(Equal(metav1.ConditionFalse))
-			Expect(readyCond.Reason).To(Equal(reasonCredentialSourceMismatch))
+			Expect(readyCond.Reason).To(Equal("NotDiscoveryOwned"))
 		})
 
 		It("should retain resources when HubConfig is removed", func() {
@@ -948,8 +950,8 @@ current-context: spoke
 			}
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig(), adapterDep).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig(), adapterDep).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -999,8 +1001,8 @@ current-context: spoke
 			}
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig(), adapterDep).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig(), adapterDep).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -1029,8 +1031,8 @@ current-context: spoke
 				Build()
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -1058,9 +1060,7 @@ current-context: spoke
 
 		It("should reuse existing token when it has more than 20%% lifetime remaining", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke")
-			sc.Labels = map[string]string{
-				credential.AdapterCredentialLabel: credential.AdapterCredentialName(sc.Name),
-			}
+			sc.Labels[credential.AdapterCredentialLabel] = credential.AdapterCredentialName(sc.Name)
 			tokenRequestCalled := false
 
 			freshExpiry := time.Now().Add(20 * time.Hour).UTC().Format(time.RFC3339)
@@ -1082,8 +1082,8 @@ current-context: spoke
 				Build()
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig(), existingSecret).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig(), existingSecret).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -1110,9 +1110,7 @@ current-context: spoke
 
 		It("should rotate token when less than 20%% lifetime remains", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke")
-			sc.Labels = map[string]string{
-				credential.AdapterCredentialLabel: credential.AdapterCredentialName(sc.Name),
-			}
+			sc.Labels[credential.AdapterCredentialLabel] = credential.AdapterCredentialName(sc.Name)
 			tokenRequestCalled := false
 
 			nearExpiryTime := time.Now().Add(1 * time.Hour).UTC().Format(time.RFC3339)
@@ -1134,8 +1132,8 @@ current-context: spoke
 				Build()
 
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig(), existingSecret).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig(), existingSecret).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 
@@ -1165,8 +1163,8 @@ current-context: spoke
 		It("surfaces ErrCheckingServerVersion text in Connected condition message", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke-sentinel")
 			hubClient := fake.NewClientBuilder().
-				WithScheme(newTestScheme()).
-				WithObjects(sc, defaultHubConfig()).
+				WithScheme(discoveryScheme()).
+				WithObjects(sc, managedCluster(sc.Name, sc.Spec.APIServer, nil), defaultHubConfig()).
 				WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 				Build()
 

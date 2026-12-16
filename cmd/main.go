@@ -100,9 +100,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	secretSource := credential.NewSecretCredentialSource(mgr.GetClient())
-	mceSource := credential.NewMCECredentialSource(mgr.GetClient(), namespace)
-	credSource := credential.NewDispatchingCredentialSource(secretSource, mceSource)
+	credSource := credential.NewMCECredentialSource(mgr.GetClient(), namespace)
 	if err := controller.NewSpokeClusterReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),

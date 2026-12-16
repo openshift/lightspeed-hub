@@ -63,7 +63,7 @@ func TestReaderConfigurationReconciles(t *testing.T) {
 	ctx := context.Background()
 	sc := newSpokeClusterWithFinalizer("reader-test")
 	hc := defaultHubConfig()
-	hubClient := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(sc, hc).WithStatusSubresource(&hub.SpokeCluster{}).Build()
+	hubClient := fake.NewClientBuilder().WithScheme(discoveryScheme()).WithObjects(sc, hc, managedCluster(sc.Name, sc.Spec.APIServer, nil)).WithStatusSubresource(&hub.SpokeCluster{}).Build()
 	spokeClient := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
 	reconciler := newReconcilerWithAdapterSupport(hubClient, &fakeCredentialSource{cfg: &rest.Config{Host: sc.Spec.APIServer, BearerToken: "test"}}, spokeClient, "default")
 	reconcile := func(wantError bool) {

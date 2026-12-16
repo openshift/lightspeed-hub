@@ -64,16 +64,16 @@ const (
 	conditionTypeProvisioned   = "Provisioned"
 	conditionTypeAdaptersReady = "AdaptersReady"
 
-	reasonManaged                  = "Managed"
-	reasonHubConfigMissing         = "HubConfigMissing"
-	reasonCredentialSourceMismatch = "CredentialSourceMismatch"
-	reasonConnectionSucceeded      = "ConnectionSucceeded"
-	reasonConnectionFailed         = "ConnectionFailed"
-	reasonCredentialError          = "CredentialError"
-	reasonProvisioningSucceeded    = "ProvisioningSucceeded"
-	reasonProvisioningFailed       = "ProvisioningFailed"
-	reasonAdaptersReady            = "AdaptersReady"
-	reasonAdaptersFailed           = "AdaptersFailed"
+	reasonManaged          = "Managed"
+	reasonHubConfigMissing = "HubConfigMissing"
+
+	reasonConnectionSucceeded   = "ConnectionSucceeded"
+	reasonConnectionFailed      = "ConnectionFailed"
+	reasonCredentialError       = "CredentialError"
+	reasonProvisioningSucceeded = "ProvisioningSucceeded"
+	reasonProvisioningFailed    = "ProvisioningFailed"
+	reasonAdaptersReady         = "AdaptersReady"
+	reasonAdaptersFailed        = "AdaptersFailed"
 )
 
 type SpokeClusterReconciler struct {
@@ -185,24 +185,17 @@ func (r *SpokeClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return r.unmanageSpoke(ctx, &sc, reasonHubConfigMissing, "HubConfig is being deleted")
 	}
 
-	if !r.credentialSourceMatchesMode(&sc, &hubConfig) {
-		return r.unmanageSpoke(ctx, &sc, reasonCredentialSourceMismatch,
-			fmt.Sprintf("credential source does not match clusterRegistryMode %q", hubConfig.Spec.ClusterRegistryMode))
+	if sc.Labels[credential.MCEManagedByLabel] != credential.MCEManagedByValue {
+		return r.unmanageSpoke(ctx, &sc, "NotDiscoveryOwned", "Registration is not discovery-owned; delete it to allow discovery to retry")
 	}
-
-	if hubConfig.Spec.ClusterRegistryMode == hubv1alpha1.ClusterRegistryModeMCE {
-		if sc.Labels[credential.MCEManagedByLabel] != credential.MCEManagedByValue {
-			return r.unmanageSpoke(ctx, &sc, "NotDiscoveryOwned", "Registration is not discovery-owned; delete it to allow discovery to retry")
-		}
-		mc := &unstructured.Unstructured{}
-		mc.SetGroupVersionKind(managedClusterGVK)
-		err := r.client.Get(ctx, client.ObjectKey{Name: sc.Name}, mc)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, fmt.Errorf("checking ManagedCluster eligibility: %w", err)
-		}
-		if err != nil || !eligibleManagedCluster(mc, &hubConfig) || sc.Spec.CredentialSource.MCE.ManagedClusterName != sc.Name {
-			return r.unmanageSpoke(ctx, &sc, "NotEligible", "Registration has no eligible same-name ManagedCluster")
-		}
+	mc := &unstructured.Unstructured{}
+	mc.SetGroupVersionKind(managedClusterGVK)
+	err := r.client.Get(ctx, client.ObjectKey{Name: sc.Name}, mc)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, fmt.Errorf("checking ManagedCluster eligibility: %w", err)
+	}
+	if err != nil || !eligibleManagedCluster(mc, &hubConfig) {
+		return r.unmanageSpoke(ctx, &sc, "NotEligible", "Registration has no eligible same-name ManagedCluster")
 	}
 
 	// Get credentials
@@ -288,14 +281,8 @@ func (r *SpokeClusterReconciler) reconcileDelete(ctx context.Context, sc *hubv1a
 func (r *SpokeClusterReconciler) ensureStandingKubeconfig(ctx context.Context, cfg *rest.Config, sc *hubv1alpha1.SpokeCluster) error {
 	log := log.FromContext(ctx)
 
-	// For secret mode, the standing kubeconfig server is the spoke's API server.
-	// For MCE mode, the proxy endpoint is already in cfg.Host, so pass empty
-	// to let buildKubeconfigAPI use cfg.Host directly.
-	serverOverride := sc.Spec.APIServer
-	if sc.Spec.CredentialSource.MCE != nil {
-		serverOverride = ""
-	}
-	standingSecret, err := credential.BuildStandingKubeconfig(cfg, sc, serverOverride, r.operatorNamespace, r.scheme)
+	// Always use the verified MCE proxy, never the registration's endpoint.
+	standingSecret, err := credential.BuildStandingKubeconfig(cfg, sc, "", r.operatorNamespace, r.scheme)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBuildingStandingKubeconfig, err)
 	}
@@ -476,17 +463,6 @@ func ownerRefsEqual(a, b []metav1.OwnerReference) bool {
 		}
 	}
 	return true
-}
-
-func (r *SpokeClusterReconciler) credentialSourceMatchesMode(sc *hubv1alpha1.SpokeCluster, hc *hubv1alpha1.HubConfig) bool {
-	switch hc.Spec.ClusterRegistryMode {
-	case hubv1alpha1.ClusterRegistryModeSecret:
-		return sc.Spec.CredentialSource.Secret != nil
-	case hubv1alpha1.ClusterRegistryModeMCE:
-		return sc.Spec.CredentialSource.MCE != nil
-	default:
-		return false
-	}
 }
 
 func (r *SpokeClusterReconciler) setCondition(sc *hubv1alpha1.SpokeCluster, condType string, status metav1.ConditionStatus, reason, message string) {

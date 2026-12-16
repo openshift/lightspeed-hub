@@ -19,14 +19,6 @@ package credential
 import "errors"
 
 var (
-	ErrNoSecretSource         = errors.New("has no secret credential source")
-	ErrReadingSecret          = errors.New("reading admin kubeconfig secret")
-	ErrMissingKubeconfigKey   = errors.New("admin kubeconfig secret missing 'kubeconfig' key")
-	ErrParsingKubeconfig      = errors.New("parsing kubeconfig from secret")
-	ErrCertFilePathUsed       = errors.New("certificate-authority file path; use 'kubectl config view --flatten' to convert to inline data")
-	ErrClientCertFilePathUsed = errors.New("client-certificate/key file paths; use 'kubectl config view --flatten' to convert to inline data")
-	ErrTokenFileUsed          = errors.New("tokenFile which would read the hub pod's SA token; use a static token instead")
-	ErrUnsupportedAuth        = errors.New("must contain a token or client certificate; exec-based auth (e.g. oc login) is not supported")
-	ErrSerializingKubeconfig  = errors.New("serializing standing kubeconfig")
-	ErrSettingOwnerRef        = errors.New("setting controller reference")
+	ErrSerializingKubeconfig = errors.New("serializing standing kubeconfig")
+	ErrSettingOwnerRef       = errors.New("setting controller reference")
 )
