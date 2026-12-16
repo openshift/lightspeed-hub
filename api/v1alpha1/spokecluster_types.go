@@ -32,30 +32,6 @@ type SpokeClusterSpec struct {
 
 	// +kubebuilder:validation:MinLength=1
 	APIServer string `json:"apiServer"`
-
-	CredentialSource CredentialSource `json:"credentialSource"`
-}
-
-// +kubebuilder:validation:XValidation:rule="has(self.secret) != has(self.mce)",message="exactly one of secret or mce must be specified"
-type CredentialSource struct {
-	// +optional
-	Secret *SecretCredentialSource `json:"secret,omitempty"`
-
-	// +optional
-	MCE *MCECredentialSource `json:"mce,omitempty"`
-}
-
-type SecretCredentialSource struct {
-	// +kubebuilder:validation:MinLength=1
-	Name string `json:"name"`
-
-	// +kubebuilder:validation:MinLength=1
-	Namespace string `json:"namespace"`
-}
-
-type MCECredentialSource struct {
-	// +kubebuilder:validation:MinLength=1
-	ManagedClusterName string `json:"managedClusterName"`
 }
 
 type SpokeClusterStatus struct {

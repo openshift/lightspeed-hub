@@ -56,35 +56,8 @@ spec:
               apiServer:
                 minLength: 1
                 type: string
-              credentialSource:
-                properties:
-                  mce:
-                    properties:
-                      managedClusterName:
-                        minLength: 1
-                        type: string
-                    required:
-                    - managedClusterName
-                    type: object
-                  secret:
-                    properties:
-                      name:
-                        minLength: 1
-                        type: string
-                      namespace:
-                        minLength: 1
-                        type: string
-                    required:
-                    - name
-                    - namespace
-                    type: object
-                type: object
-                x-kubernetes-validations:
-                - message: exactly one of secret or mce must be specified
-                  rule: has(self.secret) != has(self.mce)
             required:
             - apiServer
-            - credentialSource
             type: object
           status:
             properties:

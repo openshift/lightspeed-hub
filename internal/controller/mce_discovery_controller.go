@@ -193,8 +193,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 				logger.Info("ManagedCluster API config unavailable, preserving existing spoke",
 					"managedCluster", name, "error", err)
 				desired[name] = discoveredSpoke{
-					apiServer:          sc.Spec.APIServer,
-					managedClusterName: name,
+					apiServer: sc.Spec.APIServer,
 				}
 				continue
 			}
@@ -203,8 +202,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		}
 
 		desired[name] = discoveredSpoke{
-			apiServer:          apiServer,
-			managedClusterName: name,
+			apiServer: apiServer,
 		}
 	}
 
@@ -215,20 +213,12 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 	for name, ds := range desired {
 		if sc, ok := existing[name]; ok {
 			// Restore discovery-owned fields if they drifted
-			needsUpdate := false
+			if !sc.DeletionTimestamp.IsZero() {
+				continue
+			}
 			if sc.Spec.APIServer != ds.apiServer {
 				sc.Spec.APIServer = ds.apiServer
-				needsUpdate = true
-			}
-			if sc.Spec.CredentialSource.MCE == nil || sc.Spec.CredentialSource.MCE.ManagedClusterName != ds.managedClusterName {
-				sc.Spec.CredentialSource = hubv1alpha1.CredentialSource{
-					MCE: &hubv1alpha1.MCECredentialSource{
-						ManagedClusterName: ds.managedClusterName,
-					},
-				}
-				needsUpdate = true
-			}
-			if needsUpdate {
+
 				if err := r.client.Update(ctx, sc); err != nil {
 					errs = append(errs, fmt.Errorf("updating SpokeCluster %q: %w", name, err))
 					continue
@@ -261,11 +251,6 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 				},
 				Spec: hubv1alpha1.SpokeClusterSpec{
 					APIServer: ds.apiServer,
-					CredentialSource: hubv1alpha1.CredentialSource{
-						MCE: &hubv1alpha1.MCECredentialSource{
-							ManagedClusterName: ds.managedClusterName,
-						},
-					},
 				},
 			}
 			if err := r.client.Create(ctx, sc); err != nil {
@@ -281,11 +266,11 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		// Ensure MSA and spoke RBAC exist for every desired spoke.
 		// Both are idempotent; retrying on every reconcile recovers from
 		// transient failures and crashes between operations.
-		if err := r.ensureMSA(ctx, ds.managedClusterName); err != nil {
+		if err := r.ensureMSA(ctx, name); err != nil {
 			errs = append(errs, fmt.Errorf("ensuring MSA for %q: %w", name, err))
 			continue
 		}
-		if err := r.ensureMSARBAC(ctx, ds.managedClusterName); err != nil {
+		if err := r.ensureMSARBAC(ctx, name); err != nil {
 			errs = append(errs, fmt.Errorf("ensuring spoke RBAC for %q: %w", name, err))
 		}
 	}
@@ -583,8 +568,7 @@ func (r *MCEDiscoveryReconciler) cleanupOrphanedCompanions(ctx context.Context) 
 }
 
 type discoveredSpoke struct {
-	apiServer          string
-	managedClusterName string
+	apiServer string
 }
 
 // matchesSelector checks if a ManagedCluster's labels match the selector.

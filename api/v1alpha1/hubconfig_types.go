@@ -21,13 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-type ClusterRegistryMode string
-
-const (
-	ClusterRegistryModeSecret ClusterRegistryMode = "secret"
-	ClusterRegistryModeMCE    ClusterRegistryMode = "mce"
-)
-
 // ClusterRoleName references an existing ClusterRole on a spoke.
 // +kubebuilder:validation:MinLength=1
 // +kubebuilder:validation:Pattern=`^[^/%]+$`
@@ -44,9 +37,6 @@ type FleetAgentRBAC struct {
 type HubConfigSpec struct {
 	// +optional
 	AgentRBAC *FleetAgentRBAC `json:"agentRBAC,omitempty"`
-
-	// +kubebuilder:validation:Enum=secret;mce
-	ClusterRegistryMode ClusterRegistryMode `json:"clusterRegistryMode"`
 
 	// +optional
 	MCE *MCEConfig `json:"mce,omitempty"`

@@ -59,11 +59,6 @@ func spokeWithMCE(name, managedCluster string) *hubv1alpha1.SpokeCluster {
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: hubv1alpha1.SpokeClusterSpec{
 			APIServer: "https://api." + managedCluster + ".example.com:6443",
-			CredentialSource: hubv1alpha1.CredentialSource{
-				MCE: &hubv1alpha1.MCECredentialSource{
-					ManagedClusterName: managedCluster,
-				},
-			},
 		},
 	}
 }

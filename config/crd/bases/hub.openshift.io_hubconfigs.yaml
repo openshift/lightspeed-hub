@@ -54,11 +54,6 @@ spec:
                         rule: self != '.' && self != '..'
                     type: array
                 type: object
-              clusterRegistryMode:
-                enum:
-                - secret
-                - mce
-                type: string
               mce:
                 properties:
                   selector:
@@ -69,8 +64,6 @@ spec:
                         type: object
                     type: object
                 type: object
-            required:
-            - clusterRegistryMode
             type: object
           status:
             properties:

@@ -57,7 +57,6 @@ var _ = Describe("HubConfigReconciler", func() {
 	It("should create adapter stack when HubConfig exists", func() {
 		hc := &hubv1alpha1.HubConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-			Spec:       hubv1alpha1.HubConfigSpec{ClusterRegistryMode: hubv1alpha1.ClusterRegistryModeSecret},
 		}
 		fc := fake.NewClientBuilder().
 			WithScheme(hubTestScheme()).
@@ -86,7 +85,6 @@ var _ = Describe("HubConfigReconciler", func() {
 				DeletionTimestamp: &now,
 				Finalizers:        []string{"hub.openshift.io/adapter-cleanup"},
 			},
-			Spec: hubv1alpha1.HubConfigSpec{ClusterRegistryMode: hubv1alpha1.ClusterRegistryModeSecret},
 		}
 		dep := &appsv1.Deployment{
 			ObjectMeta: metav1.ObjectMeta{

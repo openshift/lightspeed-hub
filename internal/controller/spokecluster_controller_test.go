@@ -126,7 +126,6 @@ func newReconcilerWithAdapterSupport(hubClient client.Client, credSource *fakeCr
 func defaultHubConfig() *hubv1alpha1.HubConfig {
 	return &hubv1alpha1.HubConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-		Spec:       hubv1alpha1.HubConfigSpec{ClusterRegistryMode: hubv1alpha1.ClusterRegistryModeSecret},
 	}
 }
 
@@ -139,12 +138,6 @@ func newSpokeCluster(name string) *hubv1alpha1.SpokeCluster {
 		},
 		Spec: hubv1alpha1.SpokeClusterSpec{
 			APIServer: "https://api.spoke.example.com:6443",
-			CredentialSource: hubv1alpha1.CredentialSource{
-				Secret: &hubv1alpha1.SecretCredentialSource{
-					Name:      "spoke-admin-kubeconfig",
-					Namespace: "default",
-				},
-			},
 		},
 	}
 }
@@ -688,7 +681,6 @@ current-context: spoke
 
 			mceHubConfig := &hubv1alpha1.HubConfig{
 				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-				Spec:       hubv1alpha1.HubConfigSpec{ClusterRegistryMode: hubv1alpha1.ClusterRegistryModeMCE},
 			}
 
 			hubClient := fake.NewClientBuilder().
@@ -971,9 +963,7 @@ current-context: spoke
 		It("should not restart adapter when spoke label is already present", func() {
 			sc := newSpokeClusterWithFinalizer("test-spoke")
 			// Pre-set the adapter label so ensureAdapterLabel returns false
-			sc.Labels = map[string]string{
-				"hub.openshift.io/alert-credential-secret": "spoke-alert-credential-test-spoke",
-			}
+			sc.Labels[credential.AdapterCredentialLabel] = credential.AdapterCredentialName(sc.Name)
 
 			spokeClient := fake.NewClientBuilder().
 				WithScheme(newTestScheme()).

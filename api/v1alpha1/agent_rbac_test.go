@@ -7,7 +7,7 @@ import (
 )
 
 func TestFleetRolePresenceRoundTrip(t *testing.T) {
-	for _, input := range []string{`{"spec":{"clusterRegistryMode":"secret"}}`, `{"spec":{"clusterRegistryMode":"secret","agentRBAC":{}}}`, `{"spec":{"clusterRegistryMode":"secret","agentRBAC":{"defaultClusterRoles":[]}}}`, `{"spec":{"clusterRegistryMode":"secret","agentRBAC":{"defaultClusterRoles":["custom:reader","custom:reader"]}}}`} {
+	for _, input := range []string{`{"spec":{}}`, `{"spec":{"agentRBAC":{}}}`, `{"spec":{"agentRBAC":{"defaultClusterRoles":[]}}}`, `{"spec":{"agentRBAC":{"defaultClusterRoles":["custom:reader","custom:reader"]}}}`} {
 		t.Run(input, func(t *testing.T) {
 			var original HubConfig
 			if err := json.Unmarshal([]byte(input), &original); err != nil {

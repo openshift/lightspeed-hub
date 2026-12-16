@@ -91,9 +91,7 @@ func managedCluster(name, apiURL string, labels map[string]string) *unstructured
 func mceHubConfigWithSelector(matchLabels map[string]string) *hubv1alpha1.HubConfig {
 	hc := &hubv1alpha1.HubConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-		Spec: hubv1alpha1.HubConfigSpec{
-			ClusterRegistryMode: hubv1alpha1.ClusterRegistryModeMCE,
-		},
+		Spec:       hubv1alpha1.HubConfigSpec{},
 	}
 	if matchLabels != nil {
 		hc.Spec.MCE = &hubv1alpha1.MCEConfig{
@@ -115,11 +113,6 @@ func discoverySpoke(name, apiServer string) *hubv1alpha1.SpokeCluster {
 		},
 		Spec: hubv1alpha1.SpokeClusterSpec{
 			APIServer: apiServer,
-			CredentialSource: hubv1alpha1.CredentialSource{
-				MCE: &hubv1alpha1.MCECredentialSource{
-					ManagedClusterName: name,
-				},
-			},
 		},
 	}
 }
@@ -261,7 +254,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		var sc1 hubv1alpha1.SpokeCluster
 		Expect(hubClient.Get(ctx, types.NamespacedName{Name: "spoke-1"}, &sc1)).To(Succeed())
 		Expect(sc1.Spec.APIServer).To(Equal("https://api.spoke-1.example.com:6443"))
-		Expect(sc1.Spec.CredentialSource.MCE.ManagedClusterName).To(Equal("spoke-1"))
+
 		Expect(sc1.Labels[credential.MCEManagedByLabel]).To(Equal(credential.MCEManagedByValue))
 
 		var sc2 hubv1alpha1.SpokeCluster
@@ -492,11 +485,6 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 			},
 			Spec: hubv1alpha1.SpokeClusterSpec{
 				APIServer: "https://manual-api.example.com:6443",
-				CredentialSource: hubv1alpha1.CredentialSource{
-					Secret: &hubv1alpha1.SecretCredentialSource{
-						Name: "manual-secret", Namespace: "default",
-					},
-				},
 			},
 		}
 		mc := managedCluster("spoke-1", "https://api.spoke-1.example.com:6443", nil)
@@ -661,11 +649,6 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 			},
 			Spec: hubv1alpha1.SpokeClusterSpec{
 				APIServer: "https://manual.example.com:6443",
-				CredentialSource: hubv1alpha1.CredentialSource{
-					Secret: &hubv1alpha1.SecretCredentialSource{
-						Name: "s", Namespace: "default",
-					},
-				},
 			},
 		}
 		hc := mceHubConfigWithSelector(nil)

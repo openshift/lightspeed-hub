@@ -351,18 +351,13 @@ deploy_hub() {
 # ---------------------------------------------------------------------------
 configure_hubconfig() {
   log "Configuring HubConfig (mce) and waiting for SpokeCluster/${SPOKE_NAME}"
-  local mode
-  mode="$(oc get hubconfig cluster -o jsonpath='{.spec.clusterRegistryMode}' 2>/dev/null || true)"
-  if [[ -n "${mode}" && "${mode}" != "mce" ]]; then
-    die "HubConfig/cluster exists with clusterRegistryMode=${mode}; delete it before running this setup"
-  fi
+
   oc apply -f - >/dev/null <<EOF
 apiVersion: hub.openshift.io/v1alpha1
 kind: HubConfig
 metadata:
   name: cluster
-spec:
-  clusterRegistryMode: mce
+spec: {}
 EOF
   wait_for "SpokeCluster/${SPOKE_NAME} discovered" 600 oc get spokecluster "${SPOKE_NAME}"
   local cond

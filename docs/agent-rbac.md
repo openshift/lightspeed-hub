@@ -17,7 +17,7 @@ kind: HubConfig
 metadata:
   name: cluster
 spec:
-  clusterRegistryMode: secret
+
   agentRBAC:
     defaultClusterRoles:
       - cluster-reader
@@ -39,22 +39,10 @@ rules:
     verbs: [get, list, watch]
 ```
 
-Then register or update the spoke on the hub:
+Then patch the existing discovered registration on the hub:
 
-```yaml
-apiVersion: hub.openshift.io/v1alpha1
-kind: SpokeCluster
-metadata:
-  name: production
-spec:
-  apiServer: https://api.production.example.com:6443
-  credentialSource:
-    secret:
-      name: production-credentials
-      namespace: openshift-lightspeed
-  agentRBAC:
-    additionalClusterRoles:
-      - performance-profile-reader
+```sh
+oc patch spokecluster production --type merge -p '{"spec":{"agentRBAC":{"additionalClusterRoles":["performance-profile-reader"]}}}'
 ```
 
 Spoke additions cannot subtract fleet defaults. Duplicate names produce one binding.
@@ -84,9 +72,7 @@ It needs permission to read referenced ClusterRoles, list/get/create/update/dele
 baseline ClusterRoleBindings, and grant the referenced roles under Kubernetes
 bind/escalation checks, in addition to existing provisioning permissions.
 
-In Secret mode, the administrator-supplied kubeconfig must already hold these
-permissions; the hub does not widen it or grant cluster-admin. In MCE mode, the
-discovery-generated `lightspeed-hub-spoke-provisioner` ClusterRole includes
+The discovery-generated `lightspeed-hub-spoke-provisioner` ClusterRole includes
 list/get/create/update/delete on ClusterRoleBindings for this reconciliation.
 That role already holds `bind` and `escalate` on ClusterRoles, so the binding
 verbs add no effective authority. Discovery updates the ManifestWork for existing
