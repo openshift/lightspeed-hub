@@ -18,6 +18,7 @@ package controller_test
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -181,16 +182,20 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 			return base.List(ctx, list, opts...)
 		}})
 		r := newDiscoveryReconciler(c, reader)
-		_, err := r.Reconcile(ctx, ctrl.Request{})
-		Expect(err).To(HaveOccurred())
+		for range 2 {
+			result, err := r.Reconcile(ctx, ctrl.Request{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(30 * time.Second))
+		}
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
 		condition := meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)
 		Expect(condition).NotTo(BeNil())
 		Expect(condition.Reason).To(Equal("ConfigurationBlocked"))
 		Expect(condition.Message).To(ContainSubstring(kind))
 		missing = false
-		_, err = r.Reconcile(ctx, ctrl.Request{})
+		result, err := r.Reconcile(ctx, ctrl.Request{})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(ctrl.Result{}))
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
 		Expect(hc.UID).To(Equal(types.UID("original")))
 		Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)).To(BeTrue())

@@ -135,7 +135,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		Kind:    managedClusterGVK.Kind + "List",
 	})
 	if err := r.apiReader.List(ctx, mcList); err != nil {
-		return ctrl.Result{}, r.inventoryError(ctx, &hubConfig, managedClusterGVK, err)
+		return r.handleInventoryError(ctx, &hubConfig, managedClusterGVK, err)
 	}
 
 	// These APIs are required even if the inventory currently has no spokes.
@@ -147,7 +147,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		probe := &unstructured.UnstructuredList{}
 		probe.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
 		if err := r.apiReader.List(ctx, probe, client.Limit(1)); err != nil {
-			return ctrl.Result{}, r.inventoryError(ctx, &hubConfig, gvk, err)
+			return r.handleInventoryError(ctx, &hubConfig, gvk, err)
 		}
 	}
 
