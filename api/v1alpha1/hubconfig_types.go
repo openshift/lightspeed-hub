@@ -59,6 +59,13 @@ const (
 	ConditionRemoteCleanupIncomplete = "RemoteCleanupIncomplete"
 )
 
+// Reasons reported by the HubConfig DiscoveryReady condition.
+const (
+	ReasonConfigurationBlocked = "ConfigurationBlocked"
+	ReasonInventoryReadFailed  = "InventoryReadFailed"
+	ReasonInventoryAvailable   = "InventoryAvailable"
+)
+
 // ShutdownCompletion identifies the fleet shutdown completed by the hub.
 // It does not indicate that operator-owned runtime has been removed.
 type ShutdownCompletion struct {

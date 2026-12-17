@@ -190,7 +190,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
 		condition := meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)
 		Expect(condition).NotTo(BeNil())
-		Expect(condition.Reason).To(Equal("ConfigurationBlocked"))
+		Expect(condition.Reason).To(Equal(hubv1alpha1.ReasonConfigurationBlocked))
 		Expect(condition.Message).To(ContainSubstring(kind))
 		missing = false
 		result, err := r.Reconcile(ctx, ctrl.Request{})
@@ -302,7 +302,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		_, err := r.Reconcile(ctx, ctrl.Request{})
 		Expect(err).To(HaveOccurred())
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
-		Expect(meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady).Reason).To(Equal("InventoryReadFailed"))
+		Expect(meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady).Reason).To(Equal(hubv1alpha1.ReasonInventoryReadFailed))
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(prior), prior)).To(Succeed())
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(msa), msa)).To(Succeed())
 		fail = false
@@ -324,6 +324,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
 		Expect(hc.Status.Conditions).To(HaveLen(2))
 		Expect(hc.Status.Conditions[1].Type).To(Equal(hubv1alpha1.ConditionDiscoveryReady))
+		Expect(hc.Status.Conditions[1].Reason).To(Equal(hubv1alpha1.ReasonInventoryAvailable))
 		Expect(hc.Status.Conditions[1].Status).To(Equal(metav1.ConditionTrue))
 	})
 

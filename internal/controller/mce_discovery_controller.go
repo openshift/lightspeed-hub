@@ -151,7 +151,7 @@ func (r *MCEDiscoveryReconciler) Reconcile(ctx context.Context, _ ctrl.Request) 
 		}
 	}
 
-	if err := r.discoveryCondition(ctx, &hubConfig, metav1.ConditionTrue, "InventoryAvailable", "Fleet configuration accepted and inventory readable"); err != nil {
+	if err := r.discoveryCondition(ctx, &hubConfig, metav1.ConditionTrue, hubv1alpha1.ReasonInventoryAvailable, "Fleet configuration accepted and inventory readable"); err != nil {
 		return ctrl.Result{}, err
 	}
 

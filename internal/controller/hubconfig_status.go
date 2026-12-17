@@ -24,13 +24,13 @@ const missingAPIRetryInterval = 30 * time.Second
 func (r *MCEDiscoveryReconciler) handleInventoryError(ctx context.Context, hc *hubv1alpha1.HubConfig, gvk schema.GroupVersionKind, err error) (ctrl.Result, error) {
 	if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
 		message := fmt.Sprintf("Install or restore the required MCE/ACM API %s; discovery will retry", gvk)
-		if patchErr := r.discoveryCondition(ctx, hc, metav1.ConditionFalse, "ConfigurationBlocked", message); patchErr != nil {
+		if patchErr := r.discoveryCondition(ctx, hc, metav1.ConditionFalse, hubv1alpha1.ReasonConfigurationBlocked, message); patchErr != nil {
 			return ctrl.Result{}, patchErr
 		}
 		return ctrl.Result{RequeueAfter: missingAPIRetryInterval}, nil
 	}
 	message := fmt.Sprintf("Cannot read %s: %v", gvk, err)
-	return ctrl.Result{}, errors.Join(fmt.Errorf("reading %s: %w", gvk, err), r.discoveryCondition(ctx, hc, metav1.ConditionFalse, "InventoryReadFailed", message))
+	return ctrl.Result{}, errors.Join(fmt.Errorf("reading %s: %w", gvk, err), r.discoveryCondition(ctx, hc, metav1.ConditionFalse, hubv1alpha1.ReasonInventoryReadFailed, message))
 }
 
 // Patch from the exact snapshot used to compute this observation. A resourceVersion
