@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -18,19 +17,20 @@ import (
 
 // +kubebuilder:rbac:groups=hub.openshift.io,resources=hubconfigs/status,verbs=patch
 
-// Installing a prerequisite CRD does not enqueue HubConfig. Poll while blocked.
-const missingAPIRetryInterval = 30 * time.Second
+// Installing a prerequisite CRD or restoring inventory RBAC does not enqueue HubConfig.
+const inventoryRetryInterval = 30 * time.Second
 
 func (r *MCEDiscoveryReconciler) handleInventoryError(ctx context.Context, hc *hubv1alpha1.HubConfig, gvk schema.GroupVersionKind, err error) (ctrl.Result, error) {
-	if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
-		message := fmt.Sprintf("Install or restore the required MCE/ACM API %s; discovery will retry", gvk)
-		if patchErr := r.discoveryCondition(ctx, hc, metav1.ConditionFalse, hubv1alpha1.ReasonConfigurationBlocked, message); patchErr != nil {
-			return ctrl.Result{}, patchErr
-		}
-		return ctrl.Result{RequeueAfter: missingAPIRetryInterval}, nil
-	}
+	reason := hubv1alpha1.ReasonInventoryReadFailed
 	message := fmt.Sprintf("Cannot read %s: %v", gvk, err)
-	return ctrl.Result{}, errors.Join(fmt.Errorf("reading %s: %w", gvk, err), r.discoveryCondition(ctx, hc, metav1.ConditionFalse, hubv1alpha1.ReasonInventoryReadFailed, message))
+	if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
+		reason = hubv1alpha1.ReasonConfigurationBlocked
+		message = fmt.Sprintf("Install or restore the required MCE/ACM API %s; discovery will retry", gvk)
+	}
+	if patchErr := r.discoveryCondition(ctx, hc, metav1.ConditionFalse, reason, message); patchErr != nil {
+		return ctrl.Result{}, patchErr
+	}
+	return ctrl.Result{RequeueAfter: inventoryRetryInterval}, nil
 }
 
 // Patch from the exact snapshot used to compute this observation. A resourceVersion

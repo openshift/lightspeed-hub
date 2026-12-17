@@ -286,7 +286,7 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, hubv1alpha1.ConditionControllerAvailable)).To(BeTrue())
 	})
 
-	It("retains existing access on inventory failure and discovers a later selector match", func() {
+	DescribeTable("retries inventory failures without revoking access and discovers later matches", func(readErr error) {
 		hc := mceHubConfigWithSelector(map[string]string{"fleet": "on"})
 		prior := discoverySpoke("prior", "https://api.prior.example.com:6443")
 		msa := existingMSA("prior")
@@ -294,25 +294,35 @@ var _ = Describe("MCEDiscoveryReconciler", func() {
 		fail := true
 		reader := interceptor.NewClient(c, interceptor.Funcs{List: func(ctx context.Context, base client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if fail && list.GetObjectKind().GroupVersionKind().Kind == "ManagedClusterList" {
-				return apierrors.NewServiceUnavailable("inventory unavailable")
+				return readErr
 			}
 			return base.List(ctx, list, opts...)
 		}})
 		r := newDiscoveryReconciler(c, reader)
-		_, err := r.Reconcile(ctx, ctrl.Request{})
-		Expect(err).To(HaveOccurred())
+		for range 2 {
+			result, err := r.Reconcile(ctx, ctrl.Request{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(30 * time.Second))
+		}
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
-		Expect(meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady).Reason).To(Equal(hubv1alpha1.ReasonInventoryReadFailed))
+		condition := meta.FindStatusCondition(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal(hubv1alpha1.ReasonInventoryReadFailed))
+		Expect(condition.Message).To(ContainSubstring(readErr.Error()))
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(prior), prior)).To(Succeed())
 		Expect(c.Get(ctx, client.ObjectKeyFromObject(msa), msa)).To(Succeed())
 		fail = false
-		_, err = r.Reconcile(ctx, ctrl.Request{})
+		result, err := r.Reconcile(ctx, ctrl.Request{})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(ctrl.Result{}))
+		Expect(c.Get(ctx, client.ObjectKeyFromObject(hc), hc)).To(Succeed())
+		Expect(meta.IsStatusConditionTrue(hc.Status.Conditions, hubv1alpha1.ConditionDiscoveryReady)).To(BeTrue())
 		Expect(c.Create(ctx, managedCluster("future", "https://api.future.example.com:6443", map[string]string{"fleet": "on"}))).To(Succeed())
 		_, err = r.Reconcile(ctx, ctrl.Request{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.Get(ctx, client.ObjectKey{Name: "future"}, &hubv1alpha1.SpokeCluster{})).To(Succeed())
-	})
+	}, Entry("unavailable", apierrors.NewServiceUnavailable("inventory unavailable")),
+		Entry("forbidden", apierrors.NewForbidden(schema.GroupResource{Group: "cluster.open-cluster-management.io", Resource: "managedclusters"}, "", nil)))
 
 	It("reports an empty inventory as ready while preserving operator availability", func() {
 		scheme := discoveryScheme()
