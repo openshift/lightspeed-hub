@@ -18,13 +18,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
-
-type ClusterRegistryMode string
-
-const (
-	ClusterRegistryModeSecret ClusterRegistryMode = "secret"
-	ClusterRegistryModeMCE    ClusterRegistryMode = "mce"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // ClusterRoleName references an existing ClusterRole on a spoke.
@@ -44,9 +38,6 @@ type HubConfigSpec struct {
 	// +optional
 	AgentRBAC *FleetAgentRBAC `json:"agentRBAC,omitempty"`
 
-	// +kubebuilder:validation:Enum=secret;mce
-	ClusterRegistryMode ClusterRegistryMode `json:"clusterRegistryMode"`
-
 	// +optional
 	MCE *MCEConfig `json:"mce,omitempty"`
 }
@@ -61,9 +52,46 @@ type MCESelector struct {
 	MatchLabels map[string]string `json:"matchLabels,omitempty"`
 }
 
-type HubConfigStatus struct{}
+const (
+	ConditionControllerAvailable     = "ControllerAvailable"
+	ConditionDiscoveryReady          = "DiscoveryReady"
+	ConditionFleetShutdown           = "FleetShutdown"
+	ConditionRemoteCleanupIncomplete = "RemoteCleanupIncomplete"
+)
+
+// Reasons reported by the HubConfig DiscoveryReady condition.
+const (
+	ReasonConfigurationBlocked = "ConfigurationBlocked"
+	ReasonInventoryReadFailed  = "InventoryReadFailed"
+	ReasonInventoryAvailable   = "InventoryAvailable"
+)
+
+// ShutdownCompletion identifies the fleet shutdown completed by the hub.
+// It does not indicate that operator-owned runtime has been removed.
+type ShutdownCompletion struct {
+	// +kubebuilder:validation:Type=string
+	// +kubebuilder:validation:MinLength=1
+	UID               types.UID   `json:"uid"`
+	DeletionTimestamp metav1.Time `json:"deletionTimestamp"`
+}
+
+type HubConfigStatus struct {
+	// ControllerAvailable belongs to OLS; discovery and fleet conditions belong to the hub.
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// ShutdownCompletion is written only by the hub after protected shutdown.
+	ShutdownCompletion *ShutdownCompletion `json:"shutdownCompletion,omitempty"`
+}
+
+// HasCurrentShutdownCompletion rejects evidence from another object or deletion.
+func (hc *HubConfig) HasCurrentShutdownCompletion() bool {
+	ack := hc.Status.ShutdownCompletion
+	return ack != nil && hc.UID != "" && ack.UID == hc.UID && !hc.DeletionTimestamp.IsZero() && hc.DeletionTimestamp.Equal(&ack.DeletionTimestamp)
+}
 
 // +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster
 // +kubebuilder:validation:XValidation:rule="self.metadata.name == 'cluster'",message="HubConfig name must be 'cluster'"
 type HubConfig struct {

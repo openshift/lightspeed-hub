@@ -36,7 +36,9 @@ import (
 const testOperatorNS = "openshift-lightspeed"
 
 func mceScheme() *runtime.Scheme {
-	s := newScheme()
+	s := runtime.NewScheme()
+	_ = corev1.AddToScheme(s)
+	_ = hubv1alpha1.AddToScheme(s)
 	s.AddKnownTypeWithName(
 		schema.GroupVersionKind{Group: "multicluster.openshift.io", Version: "v1", Kind: "MultiClusterEngineList"},
 		&unstructured.UnstructuredList{},
@@ -57,11 +59,6 @@ func spokeWithMCE(name, managedCluster string) *hubv1alpha1.SpokeCluster {
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: hubv1alpha1.SpokeClusterSpec{
 			APIServer: "https://api." + managedCluster + ".example.com:6443",
-			CredentialSource: hubv1alpha1.CredentialSource{
-				MCE: &hubv1alpha1.MCECredentialSource{
-					ManagedClusterName: managedCluster,
-				},
-			},
 		},
 	}
 }
@@ -162,12 +159,7 @@ func TestMCECredentialSource_GetRESTConfig(t *testing.T) {
 			wantToken: "msa-default-ns-token",
 		},
 		{
-			name:    "no MCE credential source on spoke",
-			spoke:   spokeWithSecret("admin", "default"),
-			wantErr: true,
-			errMsg:  "has no MCE credential source",
-		},
-		{
+
 			name:  "MSA secret not found",
 			spoke: spokeWithMCE("spoke-1", "spoke-1"),
 			objects: []client.Object{
@@ -487,47 +479,4 @@ func TestDiscoverProxyEndpoint(t *testing.T) {
 			t.Errorf("endpoint = %q, want %q", endpoint, want)
 		}
 	})
-}
-
-func TestDispatchingCredentialSource(t *testing.T) {
-	c := newFakeClient(
-		adminSecret("admin-kc", "default", map[string][]byte{
-			"kubeconfig": validKubeconfigYAML(),
-		}),
-	)
-	secretSource := NewSecretCredentialSource(c)
-	mceSource := NewMCECredentialSource(c, testOperatorNS)
-	dispatch := NewDispatchingCredentialSource(secretSource, mceSource)
-
-	secretSpoke := spokeWithSecret("admin-kc", "default")
-	cfg, err := dispatch.GetRESTConfig(context.Background(), secretSpoke)
-	if err != nil {
-		t.Fatalf("secret dispatch: %v", err)
-	}
-	if cfg.Host != "https://127.0.0.1:6443" {
-		t.Errorf("expected host from secret kubeconfig, got %s", cfg.Host)
-	}
-
-	// MCE spoke without proper setup should fail (dispatches to MCE source)
-	mceSpoke := spokeWithMCE("spoke-1", "spoke-1")
-	_, err = dispatch.GetRESTConfig(context.Background(), mceSpoke)
-	if err == nil {
-		t.Fatal("expected MCE dispatch to fail without MCE setup")
-	}
-
-	// No credential source should fail
-	emptySpoke := &hubv1alpha1.SpokeCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "empty"},
-		Spec: hubv1alpha1.SpokeClusterSpec{
-			APIServer:        "https://api.example.com:6443",
-			CredentialSource: hubv1alpha1.CredentialSource{},
-		},
-	}
-	_, err = dispatch.GetRESTConfig(context.Background(), emptySpoke)
-	if err == nil {
-		t.Fatal("expected error for empty credential source")
-	}
-	if !strings.Contains(err.Error(), "no recognized credential source") {
-		t.Errorf("expected 'no recognized credential source' error, got: %v", err)
-	}
 }

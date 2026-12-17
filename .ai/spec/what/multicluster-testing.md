@@ -21,6 +21,8 @@ OLS-4788 verifies real-spoke drain/credential ordering, approval waits, cancella
 
 **API/status acceptance (OLS-4659):** Round-trip selector omission and filtering, with neither removed field in types, generated schemas or examples. Test absent, active and terminating HubConfig across supported, unsupported and unknown platforms, preserving independent workflow opt-in. Verify missing prerequisites → actionable blocked status → automatic recovery on the same object; successful empty inventory → ready; read failure → no destructive cleanup. Verify concurrent availability and fleet-status writers preserve each other's updates and report startup, drain, decommission and incomplete cleanup.
 
+**Current hub verification:** `make test` exercises the production MCE credential reader and discovery/provisioning controllers with simulated inventory, proxy and spoke clients, plus API-server status/CRD tests. For an installed MCE hub, `MC_HUB_KUBECONFIG=… MC_SPOKE_NAME=… make mc-product-e2e` checks generated credentials on an eligible discovered spoke. The legacy kind/Secret-registration harness described below is retired, not an available CI target. See [the current runbook](../../../e2e-test.md). Installed platform gating, protected shutdown execution, and real-spoke drain remain cross-repo validation, not evidence from this suite.
+
 ## Design
 
 Both tiers run against **real clusters** — cross-cluster RBAC, remote kube-api,

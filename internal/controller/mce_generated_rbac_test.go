@@ -57,7 +57,7 @@ func generatedMSAPermissionsFor(spokeName string) generatedMSAPermissions {
 	scheme := discoveryScheme()
 	hubClient := fake.NewClientBuilder().WithScheme(scheme).
 		WithObjects(mceHubConfigWithSelector(nil)).
-		WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
+		WithStatusSubresource(&hubv1alpha1.SpokeCluster{}, &hubv1alpha1.HubConfig{}).
 		Build()
 	apiReader := fake.NewClientBuilder().WithScheme(scheme).
 		WithObjects(managedCluster(spokeName, "https://api."+spokeName+".example.com:6443", nil)).

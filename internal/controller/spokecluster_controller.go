@@ -64,20 +64,21 @@ const (
 	conditionTypeProvisioned   = "Provisioned"
 	conditionTypeAdaptersReady = "AdaptersReady"
 
-	reasonManaged                  = "Managed"
-	reasonHubConfigMissing         = "HubConfigMissing"
-	reasonCredentialSourceMismatch = "CredentialSourceMismatch"
-	reasonConnectionSucceeded      = "ConnectionSucceeded"
-	reasonConnectionFailed         = "ConnectionFailed"
-	reasonCredentialError          = "CredentialError"
-	reasonProvisioningSucceeded    = "ProvisioningSucceeded"
-	reasonProvisioningFailed       = "ProvisioningFailed"
-	reasonAdaptersReady            = "AdaptersReady"
-	reasonAdaptersFailed           = "AdaptersFailed"
+	reasonManaged          = "Managed"
+	reasonHubConfigMissing = "HubConfigMissing"
+
+	reasonConnectionSucceeded   = "ConnectionSucceeded"
+	reasonConnectionFailed      = "ConnectionFailed"
+	reasonCredentialError       = "CredentialError"
+	reasonProvisioningSucceeded = "ProvisioningSucceeded"
+	reasonProvisioningFailed    = "ProvisioningFailed"
+	reasonAdaptersReady         = "AdaptersReady"
+	reasonAdaptersFailed        = "AdaptersFailed"
 )
 
 type SpokeClusterReconciler struct {
 	client            client.Client
+	inventory         client.Reader
 	scheme            *runtime.Scheme
 	credentialSource  credential.CredentialSource
 	operatorNamespace string
@@ -92,6 +93,7 @@ type SpokeClusterReconciler struct {
 func NewSpokeClusterReconciler(hubClient client.Client, scheme *runtime.Scheme, credSource credential.CredentialSource, operatorNamespace string) *SpokeClusterReconciler {
 	return &SpokeClusterReconciler{
 		client:                  hubClient,
+		inventory:               hubClient,
 		scheme:                  scheme,
 		credentialSource:        credSource,
 		operatorNamespace:       operatorNamespace,
@@ -175,7 +177,7 @@ func (r *SpokeClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	// Check HubConfig exists and is not being deleted
 	var hubConfig hubv1alpha1.HubConfig
-	if err := r.client.Get(ctx, client.ObjectKey{Name: "cluster"}, &hubConfig); err != nil {
+	if err := r.inventory.Get(ctx, client.ObjectKey{Name: "cluster"}, &hubConfig); err != nil {
 		if apierrors.IsNotFound(err) {
 			return r.unmanageSpoke(ctx, &sc, reasonHubConfigMissing, "HubConfig 'cluster' not found")
 		}
@@ -185,9 +187,17 @@ func (r *SpokeClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return r.unmanageSpoke(ctx, &sc, reasonHubConfigMissing, "HubConfig is being deleted")
 	}
 
-	if !r.credentialSourceMatchesMode(&sc, &hubConfig) {
-		return r.unmanageSpoke(ctx, &sc, reasonCredentialSourceMismatch,
-			fmt.Sprintf("credential source does not match clusterRegistryMode %q", hubConfig.Spec.ClusterRegistryMode))
+	if sc.Labels[credential.MCEManagedByLabel] != credential.MCEManagedByValue {
+		return r.unmanageSpoke(ctx, &sc, "NotDiscoveryOwned", "Registration is not discovery-owned; delete it to allow discovery to retry")
+	}
+	eligible, err := eligibleRegistration(ctx, r.inventory, &sc, &hubConfig)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if !eligible {
+		_, err := r.unmanageSpoke(ctx, &sc, "NotEligible", "Registration has no eligible same-name ManagedCluster")
+		// A later inventory label change need not change the registration spec.
+		return ctrl.Result{RequeueAfter: time.Minute}, err
 	}
 
 	// Get credentials
@@ -257,7 +267,9 @@ func (r *SpokeClusterReconciler) reconcileDelete(ctx context.Context, sc *hubv1a
 		return ctrl.Result{}, nil
 	}
 
-	r.cleanupSpokeResources(ctx, sc)
+	if sc.Labels[credential.MCEManagedByLabel] == credential.MCEManagedByValue {
+		r.cleanupSpokeResources(ctx, sc)
+	}
 
 	controllerutil.RemoveFinalizer(sc, spokeClusterFinalizer)
 	if err := r.client.Update(ctx, sc); err != nil {
@@ -273,14 +285,8 @@ func (r *SpokeClusterReconciler) reconcileDelete(ctx context.Context, sc *hubv1a
 func (r *SpokeClusterReconciler) ensureStandingKubeconfig(ctx context.Context, cfg *rest.Config, sc *hubv1alpha1.SpokeCluster) error {
 	log := log.FromContext(ctx)
 
-	// For secret mode, the standing kubeconfig server is the spoke's API server.
-	// For MCE mode, the proxy endpoint is already in cfg.Host, so pass empty
-	// to let buildKubeconfigAPI use cfg.Host directly.
-	serverOverride := sc.Spec.APIServer
-	if sc.Spec.CredentialSource.MCE != nil {
-		serverOverride = ""
-	}
-	standingSecret, err := credential.BuildStandingKubeconfig(cfg, sc, serverOverride, r.operatorNamespace, r.scheme)
+	// Always use the verified MCE proxy, never the registration's endpoint.
+	standingSecret, err := credential.BuildStandingKubeconfig(cfg, sc, "", r.operatorNamespace, r.scheme)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBuildingStandingKubeconfig, err)
 	}
@@ -298,6 +304,9 @@ func (r *SpokeClusterReconciler) ensureStandingKubeconfig(ctx context.Context, c
 	secretKey := client.ObjectKey{Name: standingSecret.Name, Namespace: standingSecret.Namespace}
 	if err := r.client.Get(ctx, secretKey, &existingSecret); err != nil {
 		return fmt.Errorf("%w: %w", ErrGettingStandingKubeconfig, err)
+	}
+	if !metav1.IsControlledBy(&existingSecret, sc) {
+		return fmt.Errorf("standing credential %s is not owned by registration %q", secretKey, sc.Name)
 	}
 	dataChanged := !bytes.Equal(existingSecret.Data[credential.KubeconfigKey], standingSecret.Data[credential.KubeconfigKey])
 	ownerChanged := !ownerRefsEqual(existingSecret.OwnerReferences, standingSecret.OwnerReferences)
@@ -328,7 +337,7 @@ func (r *SpokeClusterReconciler) cleanupSpokeResources(ctx context.Context, sc *
 	var standingSecret corev1.Secret
 	if err := r.client.Get(ctx, secretKey, &standingSecret); err == nil {
 		kubeconfigBytes, ok := standingSecret.Data[credential.KubeconfigKey]
-		if ok {
+		if ok && metav1.IsControlledBy(&standingSecret, sc) {
 			cfg, err := clientcmd.RESTConfigFromKubeConfig(kubeconfigBytes)
 			if err != nil {
 				logger.Error(err, "Failed to parse standing kubeconfig during cleanup")
@@ -362,28 +371,22 @@ func (r *SpokeClusterReconciler) cleanupSpokeResources(ctx context.Context, sc *
 			"Spoke-side cleanup failed (check operator logs for details); hub-side cleanup proceeded")
 	}
 
-	// Always attempt to delete the standing kubeconfig Secret
-	secret := &corev1.Secret{}
-	secret.Name = secretKey.Name
-	secret.Namespace = secretKey.Namespace
-	if err := r.client.Delete(ctx, secret); err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Error(err, "Failed to delete standing kubeconfig during cleanup")
+	// Never delete a same-name foreign Secret or its replacement after a read.
+	for _, name := range []string{secretKey.Name, credential.AdapterCredentialName(sc.Name)} {
+		key := client.ObjectKey{Name: name, Namespace: r.operatorNamespace}
+		var secret corev1.Secret
+		if err := r.client.Get(ctx, key, &secret); err != nil {
+			if !apierrors.IsNotFound(err) {
+				logger.Error(err, "Reading credential during cleanup", "secret", name)
+			}
+			continue
 		}
-	} else {
-		logger.Info("Deleted standing kubeconfig", "secret", secretKey.Name)
-	}
-
-	// Delete adapter credential Secret (also has owner reference for auto-GC)
-	adapterSecret := &corev1.Secret{}
-	adapterSecret.Name = credential.AdapterCredentialName(sc.Name)
-	adapterSecret.Namespace = r.operatorNamespace
-	if err := r.client.Delete(ctx, adapterSecret); err != nil {
-		if !apierrors.IsNotFound(err) {
-			logger.Error(err, "Failed to delete adapter credential Secret during cleanup")
+		if !metav1.IsControlledBy(&secret, sc) {
+			continue
 		}
-	} else {
-		logger.Info("Deleted adapter credential Secret", "secret", adapterSecret.Name)
+		if err := r.client.Delete(ctx, &secret, client.Preconditions{UID: &secret.UID, ResourceVersion: &secret.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
+			logger.Error(err, "Deleting credential during cleanup", "secret", name)
+		}
 	}
 
 	// Restart adapter to pick up the target set change
@@ -396,8 +399,7 @@ func (r *SpokeClusterReconciler) unmanageSpoke(ctx context.Context, sc *hubv1alp
 	log := log.FromContext(ctx)
 	log.Info("Unmanaging spoke", "spoke", sc.Name, "reason", reason)
 
-	r.cleanupSpokeResources(ctx, sc)
-
+	// Gate new provisioning without revoking credentials needed by admitted work.
 	r.setCondition(sc, conditionTypeReady, metav1.ConditionFalse, reason, message)
 	meta.RemoveStatusCondition(&sc.Status.Conditions, conditionTypeConnected)
 	meta.RemoveStatusCondition(&sc.Status.Conditions, conditionTypeProvisioned)
@@ -440,6 +442,9 @@ func (r *SpokeClusterReconciler) loadStandingKubeconfig(ctx context.Context, sc 
 	if err := r.client.Get(ctx, secretKey, &secret); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrReadingStandingKubeconfig, err)
 	}
+	if !metav1.IsControlledBy(&secret, sc) {
+		return nil, fmt.Errorf("standing credential %s is not owned by registration %q", secretKey, sc.Name)
+	}
 	kubeconfigBytes, ok := secret.Data[credential.KubeconfigKey]
 	if !ok {
 		return nil, fmt.Errorf("%w: secret %s key %q", ErrMissingStandingKubeconfigKey, secretKey.Name, credential.KubeconfigKey)
@@ -462,17 +467,6 @@ func ownerRefsEqual(a, b []metav1.OwnerReference) bool {
 		}
 	}
 	return true
-}
-
-func (r *SpokeClusterReconciler) credentialSourceMatchesMode(sc *hubv1alpha1.SpokeCluster, hc *hubv1alpha1.HubConfig) bool {
-	switch hc.Spec.ClusterRegistryMode {
-	case hubv1alpha1.ClusterRegistryModeSecret:
-		return sc.Spec.CredentialSource.Secret != nil
-	case hubv1alpha1.ClusterRegistryModeMCE:
-		return sc.Spec.CredentialSource.MCE != nil
-	default:
-		return false
-	}
 }
 
 func (r *SpokeClusterReconciler) setCondition(sc *hubv1alpha1.SpokeCluster, condType string, status metav1.ConditionStatus, reason, message string) {
@@ -605,6 +599,9 @@ func (r *SpokeClusterReconciler) readExistingTokenAndExpiry(ctx context.Context,
 	if err := r.client.Get(ctx, secretKey, &existing); err != nil {
 		return "", time.Time{}, false
 	}
+	if !metav1.IsControlledBy(&existing, sc) {
+		return "", time.Time{}, false
+	}
 	tokenBytes := existing.Data[credential.TokenKey]
 	if len(tokenBytes) == 0 {
 		return "", time.Time{}, false
@@ -664,6 +661,9 @@ func (r *SpokeClusterReconciler) ensureAdapterCredentialSecret(ctx context.Conte
 	secretKey := client.ObjectKey{Name: adapterSecret.Name, Namespace: adapterSecret.Namespace}
 	if err := r.client.Get(ctx, secretKey, &existing); err != nil {
 		return fmt.Errorf("%w: %w", ErrGettingAdapterCredential, err)
+	}
+	if !metav1.IsControlledBy(&existing, sc) {
+		return fmt.Errorf("adapter credential %s is not owned by registration %q", secretKey, sc.Name)
 	}
 	dataChanged := !bytes.Equal(existing.Data[credential.AlertmanagerURLKey], adapterSecret.Data[credential.AlertmanagerURLKey]) ||
 		!bytes.Equal(existing.Data[credential.TokenKey], adapterSecret.Data[credential.TokenKey]) ||
@@ -731,6 +731,15 @@ func defaultDiscoverAlertmanagerURL(ctx context.Context, spokeClient client.Clie
 	return "https://" + host, nil
 }
 
+// HubConfig status and finalizer patches do not change spoke configuration. Leave
+// create/delete events enabled and admit deletion intent even at the same generation.
+func hubConfigSpokeWatchPredicate() predicate.Predicate {
+	return predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() ||
+			!e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
+	}}
+}
+
 func (r *SpokeClusterReconciler) mapHubConfigToSpokeClusters(ctx context.Context, _ client.Object) []reconcile.Request {
 	logger := log.FromContext(ctx)
 	var spokeList hubv1alpha1.SpokeClusterList
@@ -746,6 +755,7 @@ func (r *SpokeClusterReconciler) mapHubConfigToSpokeClusters(ctx context.Context
 }
 
 func (r *SpokeClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.inventory = mgr.GetAPIReader()
 	r.recorder = mgr.GetEventRecorderFor("spokecluster-controller") //nolint:staticcheck // Using old events API for consistency
 	return ctrl.NewControllerManagedBy(mgr).
 		// Filter status-only updates to avoid a reconcile loop, but allow
@@ -769,6 +779,7 @@ func (r *SpokeClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return (oc == nil) != (nc == nil) || (oc != nil && nc != nil && oc.Status != nc.Status)
 			}},
 		))).
-		Watches(&hubv1alpha1.HubConfig{}, handler.EnqueueRequestsFromMapFunc(r.mapHubConfigToSpokeClusters)).
+		Watches(&hubv1alpha1.HubConfig{}, handler.EnqueueRequestsFromMapFunc(r.mapHubConfigToSpokeClusters),
+			builder.WithPredicates(hubConfigSpokeWatchPredicate())).
 		Complete(r)
 }

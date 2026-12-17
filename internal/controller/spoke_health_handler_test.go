@@ -41,8 +41,9 @@ current-context: spoke
 func standingSecret(name, namespace string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      credential.StandingKubeconfigName(name),
-			Namespace: namespace,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(newSpokeCluster(name), hubv1alpha1.GroupVersion.WithKind("SpokeCluster"))},
+			Name:            credential.StandingKubeconfigName(name),
+			Namespace:       namespace,
 		},
 		Data: map[string][]byte{
 			credential.KubeconfigKey: testKubeconfig,
@@ -73,8 +74,8 @@ var _ = Describe("SpokeHealthHandler", func() {
 		sc := spokeWithConnected("test-spoke", metav1.ConditionTrue)
 
 		hubClient := fake.NewClientBuilder().
-			WithScheme(newTestScheme()).
-			WithObjects(sc, standingSecret(sc.Name, testNamespace)).
+			WithScheme(discoveryScheme()).
+			WithObjects(defaultHubConfig(), managedCluster(sc.Name, sc.Spec.APIServer, nil), sc, standingSecret(sc.Name, testNamespace)).
 			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 			Build()
 
@@ -98,8 +99,8 @@ var _ = Describe("SpokeHealthHandler", func() {
 		sc := spokeWithConnected("test-spoke", metav1.ConditionFalse)
 
 		hubClient := fake.NewClientBuilder().
-			WithScheme(newTestScheme()).
-			WithObjects(sc, standingSecret(sc.Name, testNamespace)).
+			WithScheme(discoveryScheme()).
+			WithObjects(defaultHubConfig(), managedCluster(sc.Name, sc.Spec.APIServer, nil), sc, standingSecret(sc.Name, testNamespace)).
 			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 			Build()
 
@@ -123,8 +124,8 @@ var _ = Describe("SpokeHealthHandler", func() {
 		sc := spokeWithConnected("test-spoke", metav1.ConditionTrue)
 
 		hubClient := fake.NewClientBuilder().
-			WithScheme(newTestScheme()).
-			WithObjects(sc, standingSecret(sc.Name, testNamespace)).
+			WithScheme(discoveryScheme()).
+			WithObjects(defaultHubConfig(), managedCluster(sc.Name, sc.Spec.APIServer, nil), sc, standingSecret(sc.Name, testNamespace)).
 			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 			Build()
 
@@ -147,8 +148,8 @@ var _ = Describe("SpokeHealthHandler", func() {
 		sc := newSpokeCluster("test-spoke")
 
 		hubClient := fake.NewClientBuilder().
-			WithScheme(newTestScheme()).
-			WithObjects(sc).
+			WithScheme(discoveryScheme()).
+			WithObjects(defaultHubConfig(), managedCluster(sc.Name, sc.Spec.APIServer, nil), sc).
 			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 			Build()
 
@@ -180,8 +181,8 @@ var _ = Describe("SpokeHealthHandler", func() {
 		}
 
 		hubClient := fake.NewClientBuilder().
-			WithScheme(newTestScheme()).
-			WithObjects(sc1, sc2, badSecret, standingSecret("spoke-2", testNamespace)).
+			WithScheme(discoveryScheme()).
+			WithObjects(defaultHubConfig(), managedCluster(sc1.Name, sc1.Spec.APIServer, nil), managedCluster(sc2.Name, sc2.Spec.APIServer, nil), sc1, sc2, badSecret, standingSecret("spoke-2", testNamespace)).
 			WithStatusSubresource(&hubv1alpha1.SpokeCluster{}).
 			Build()
 

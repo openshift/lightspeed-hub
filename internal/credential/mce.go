@@ -59,8 +59,7 @@ const (
 // MCECredentialSource reads a ManagedServiceAccount token from the spoke's
 // hub namespace and combines it with the MCE cluster-proxy endpoint to return
 // a rest.Config for spoke access. MCE handles token lifecycle (creation,
-// rotation) — this source is just a Secret reader, parallel to
-// SecretCredentialSource.
+// rotation).
 //
 // The MSA token is spoke-issued, so the cluster-proxy passes it through
 // without impersonation. The identity on the spoke is a normal SA
@@ -79,11 +78,7 @@ func NewMCECredentialSource(hubClient client.Reader, operatorNamespace string) *
 }
 
 func (m *MCECredentialSource) GetRESTConfig(ctx context.Context, sc *hubv1alpha1.SpokeCluster) (*rest.Config, error) {
-	if sc.Spec.CredentialSource.MCE == nil {
-		return nil, fmt.Errorf("spoke %q has no MCE credential source", sc.Name)
-	}
-
-	managedClusterName := sc.Spec.CredentialSource.MCE.ManagedClusterName
+	managedClusterName := sc.Name
 
 	// Read the MSA token from the spoke's namespace on the hub.
 	// MCE creates and rotates this Secret automatically.
@@ -213,26 +208,4 @@ func findNamedPort(svc *corev1.Service, portName string) (int32, error) {
 		}
 	}
 	return 0, fmt.Errorf("proxy service %s/%s has no port named %q", svc.Namespace, svc.Name, portName)
-}
-
-// DispatchingCredentialSource routes GetRESTConfig to the appropriate source
-// based on the SpokeCluster's credential source type.
-type DispatchingCredentialSource struct {
-	secret *SecretCredentialSource
-	mce    *MCECredentialSource
-}
-
-func NewDispatchingCredentialSource(secret *SecretCredentialSource, mce *MCECredentialSource) *DispatchingCredentialSource {
-	return &DispatchingCredentialSource{secret: secret, mce: mce}
-}
-
-func (d *DispatchingCredentialSource) GetRESTConfig(ctx context.Context, sc *hubv1alpha1.SpokeCluster) (*rest.Config, error) {
-	switch {
-	case sc.Spec.CredentialSource.Secret != nil:
-		return d.secret.GetRESTConfig(ctx, sc)
-	case sc.Spec.CredentialSource.MCE != nil:
-		return d.mce.GetRESTConfig(ctx, sc)
-	default:
-		return nil, fmt.Errorf("spoke %q has no recognized credential source", sc.Name)
-	}
 }

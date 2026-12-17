@@ -26,32 +26,20 @@ apiVersion: hub.openshift.io/v1alpha1
 kind: HubConfig
 metadata:
   name: cluster
-spec:
-  clusterRegistryMode: secret
+spec: {}
 ```
 
-> **Note:** MCE-based auto-discovery (`clusterRegistryMode: mce`) will be supported in a future release.
-
-## Registering Spoke Clusters
-
-`SpokeCluster` is a cluster-scoped CR. Each instance represents one spoke cluster.
-
-Create a Secret containing the spoke's kubeconfig, then reference it:
+This discovers all eligible MCE ManagedClusters, including future matches. To restrict discovery, use:
 
 ```yaml
-apiVersion: hub.openshift.io/v1alpha1
-kind: SpokeCluster
-metadata:
-  name: spoke-east
 spec:
-  apiServer: https://api.spoke-east.example.com:6443
-  credentialSource:
-    secret:
-      name: spoke-east-kubeconfig
-      namespace: openshift-lightspeed
+  mce:
+    selector:
+      matchLabels:
+        lightspeed-enabled: "true"
 ```
 
-Re-applying a `SpokeCluster` CR is safe — the reconciler is idempotent and converges without side effects.
+Discovery creates same-name SpokeClusters. Do not create manual registrations or supply kubeconfig Secrets. If MCE APIs are missing, inspect `HubConfig.status.conditions` for `DiscoveryReady=False`; restore the named prerequisite and discovery retries without recreating the CR. Zero eligible spokes is healthy.
 
 ## Status and Health
 

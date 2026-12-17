@@ -19,29 +19,14 @@ limitations under the License.
 package e2e_test
 
 import (
-	"os"
-	"strings"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/tools/clientcmd"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	hubv1alpha1 "github.com/openshift/lightspeed-hub/api/v1alpha1"
-)
-
-var (
-	spoke1Client client.Client
-	spoke2Client client.Client
-
-	spoke1InternalKubeconfig []byte
-	spoke2InternalKubeconfig []byte
-
-	spoke1APIServer string
-	spoke2APIServer string
 )
 
 func TestE2E(t *testing.T) {
@@ -56,32 +41,4 @@ var _ = BeforeSuite(func() {
 
 	hubClient = mustBuildClient(scheme, requireEnv("MC_HUB_KUBECONFIG"))
 
-	spokePaths := strings.Split(requireEnv("MC_SPOKE_KUBECONFIGS"), ",")
-	Expect(spokePaths).To(HaveLen(2), "MC_SPOKE_KUBECONFIGS must have exactly 2 comma-separated paths")
-	spoke1Client = mustBuildClient(scheme, strings.TrimSpace(spokePaths[0]))
-	spoke2Client = mustBuildClient(scheme, strings.TrimSpace(spokePaths[1]))
-
-	internalPaths := strings.Split(requireEnv("MC_SPOKE_INTERNAL_KUBECONFIGS"), ",")
-	Expect(internalPaths).To(HaveLen(2), "MC_SPOKE_INTERNAL_KUBECONFIGS must have exactly 2 comma-separated paths")
-
-	var err error
-	spoke1InternalKubeconfig, err = os.ReadFile(strings.TrimSpace(internalPaths[0]))
-	Expect(err).NotTo(HaveOccurred(), "reading spoke1 internal kubeconfig")
-	spoke2InternalKubeconfig, err = os.ReadFile(strings.TrimSpace(internalPaths[1]))
-	Expect(err).NotTo(HaveOccurred(), "reading spoke2 internal kubeconfig")
-
-	spoke1APIServer = mustExtractServer(spoke1InternalKubeconfig)
-	spoke2APIServer = mustExtractServer(spoke2InternalKubeconfig)
-
 })
-
-func mustExtractServer(kubeconfigBytes []byte) string {
-	apiCfg, err := clientcmd.Load(kubeconfigBytes)
-	Expect(err).NotTo(HaveOccurred(), "loading kubeconfig to extract server")
-	for _, cluster := range apiCfg.Clusters {
-		Expect(cluster.Server).NotTo(BeEmpty(), "kubeconfig cluster has empty server")
-		return cluster.Server
-	}
-	Fail("no cluster found in internal kubeconfig")
-	return ""
-}

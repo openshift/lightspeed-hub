@@ -68,6 +68,16 @@ func (h *SpokeHealthHandler) Start(ctx context.Context) error {
 func (h *SpokeHealthHandler) CheckAll(ctx context.Context) {
 	logger := log.FromContext(ctx).WithName("spoke-health")
 
+	var hc hubv1alpha1.HubConfig
+	if err := h.client.Get(ctx, client.ObjectKey{Name: singletonKey}, &hc); err != nil {
+		if !apierrors.IsNotFound(err) {
+			logger.Error(err, "Checking active HubConfig")
+		}
+		return
+	}
+	if !hc.DeletionTimestamp.IsZero() {
+		return
+	}
 	var spokeList hubv1alpha1.SpokeClusterList
 	if err := h.client.List(ctx, &spokeList); err != nil {
 		logger.Error(err, "Failed to list SpokeCluster CRs")
@@ -75,7 +85,15 @@ func (h *SpokeHealthHandler) CheckAll(ctx context.Context) {
 	}
 
 	for i := range spokeList.Items {
-		h.checkSpoke(ctx, &spokeList.Items[i])
+		sc := &spokeList.Items[i]
+		eligible, err := eligibleRegistration(ctx, h.client, sc, &hc)
+		if err != nil {
+			logger.Error(err, "Checking spoke eligibility", "spoke", sc.Name)
+			continue
+		}
+		if eligible {
+			h.checkSpoke(ctx, sc)
+		}
 	}
 }
 
@@ -94,6 +112,9 @@ func (h *SpokeHealthHandler) checkSpoke(ctx context.Context, sc *hubv1alpha1.Spo
 		return
 	}
 
+	if !metav1.IsControlledBy(&secret, sc) {
+		return
+	}
 	kubeconfigBytes, ok := secret.Data[credential.KubeconfigKey]
 	if !ok {
 		logger.Info("Standing kubeconfig Secret missing kubeconfig key", "secret", secretKey.Name)
