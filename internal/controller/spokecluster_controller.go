@@ -731,6 +731,15 @@ func defaultDiscoverAlertmanagerURL(ctx context.Context, spokeClient client.Clie
 	return "https://" + host, nil
 }
 
+// HubConfig status and finalizer patches do not change spoke configuration. Leave
+// create/delete events enabled and admit deletion intent even at the same generation.
+func hubConfigSpokeWatchPredicate() predicate.Predicate {
+	return predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() ||
+			!e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
+	}}
+}
+
 func (r *SpokeClusterReconciler) mapHubConfigToSpokeClusters(ctx context.Context, _ client.Object) []reconcile.Request {
 	logger := log.FromContext(ctx)
 	var spokeList hubv1alpha1.SpokeClusterList
@@ -770,6 +779,7 @@ func (r *SpokeClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				return (oc == nil) != (nc == nil) || (oc != nil && nc != nil && oc.Status != nc.Status)
 			}},
 		))).
-		Watches(&hubv1alpha1.HubConfig{}, handler.EnqueueRequestsFromMapFunc(r.mapHubConfigToSpokeClusters)).
+		Watches(&hubv1alpha1.HubConfig{}, handler.EnqueueRequestsFromMapFunc(r.mapHubConfigToSpokeClusters),
+			builder.WithPredicates(hubConfigSpokeWatchPredicate())).
 		Complete(r)
 }
