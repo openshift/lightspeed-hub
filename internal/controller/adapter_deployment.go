@@ -34,10 +34,9 @@ import (
 )
 
 const (
-	adapterName             = "lightspeed-hub-alerts-adapter"
-	adapterConfigMapName    = "hub-alerts-adapter-config"
-	adapterClusterRoleName  = "lightspeed-hub-alerts-adapter-cluster"
-	adapterMonitoringRBName = "lightspeed-hub-alerts-adapter-alertmanager"
+	adapterName            = "lightspeed-hub-alerts-adapter"
+	adapterConfigMapName   = "hub-alerts-adapter-config"
+	adapterClusterRoleName = "lightspeed-hub-alerts-adapter-cluster"
 
 	adapterRestartAnnotation = "hub.openshift.io/restart-timestamp"
 )
@@ -86,27 +85,6 @@ func adapterRoleBinding(namespace string) *rbacv1.RoleBinding {
 			APIGroup: rbacv1.GroupName,
 			Kind:     "Role",
 			Name:     adapterName,
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      rbacv1.ServiceAccountKind,
-				Name:      adapterName,
-				Namespace: namespace,
-			},
-		},
-	}
-}
-
-func adapterMonitoringRoleBinding(namespace string) *rbacv1.RoleBinding {
-	return &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      adapterMonitoringRBName,
-			Namespace: "openshift-monitoring",
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: rbacv1.GroupName,
-			Kind:     "Role",
-			Name:     "monitoring-alertmanager-view",
 		},
 		Subjects: []rbacv1.Subject{
 			{
@@ -269,7 +247,6 @@ func adapterResources(namespace string) []adapterResource {
 		{"ServiceAccount", adapterServiceAccount(namespace), false},
 		{"Role", adapterRole(namespace), true},
 		{"RoleBinding", adapterRoleBinding(namespace), true},
-		{"RoleBinding", adapterMonitoringRoleBinding(namespace), true},
 		{"ClusterRole", adapterClusterRole(), true},
 		{"ClusterRoleBinding", adapterClusterRoleBinding(namespace), true},
 		{"ConfigMap", adapterConfigMap(namespace), false},
@@ -337,7 +314,6 @@ func teardownAdapterStack(ctx context.Context, c client.Client, namespace string
 		{"ConfigMap", adapterConfigMap(namespace), false},
 		{"ClusterRoleBinding", adapterClusterRoleBinding(namespace), false},
 		{"ClusterRole", adapterClusterRole(), false},
-		{"RoleBinding", adapterMonitoringRoleBinding(namespace), false},
 		{"RoleBinding", adapterRoleBinding(namespace), false},
 		{"Role", adapterRole(namespace), false},
 		{"ServiceAccount", adapterServiceAccount(namespace), false},

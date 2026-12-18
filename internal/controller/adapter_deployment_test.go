@@ -163,19 +163,6 @@ func TestAdapterConfigMap(t *testing.T) {
 	}
 }
 
-func TestAdapterMonitoringRoleBinding(t *testing.T) {
-	rb := adapterMonitoringRoleBinding("openshift-lightspeed")
-	if rb.Namespace != "openshift-monitoring" {
-		t.Errorf("namespace = %q, want openshift-monitoring", rb.Namespace)
-	}
-	if rb.RoleRef.Name != "monitoring-alertmanager-view" {
-		t.Errorf("roleRef.name = %q, want monitoring-alertmanager-view", rb.RoleRef.Name)
-	}
-	if rb.Subjects[0].Namespace != "openshift-lightspeed" {
-		t.Errorf("subject namespace = %q, want openshift-lightspeed", rb.Subjects[0].Namespace)
-	}
-}
-
 func adapterTestScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
@@ -221,10 +208,13 @@ func TestEnsureAdapterStack_CreatesAllResources(t *testing.T) {
 	if err := fc.Get(ctx, types.NamespacedName{Name: adapterClusterRoleName}, &crb); err != nil {
 		t.Errorf("ClusterRoleBinding not found: %v", err)
 	}
-	// Verify monitoring RoleBinding
-	var monRB rbacv1.RoleBinding
-	if err := fc.Get(ctx, types.NamespacedName{Name: adapterMonitoringRBName, Namespace: "openshift-monitoring"}, &monRB); err != nil {
-		t.Errorf("monitoring RoleBinding not found: %v", err)
+	// The hub adapter polls spoke Alertmanagers with spoke-issued credentials.
+	var bindings rbacv1.RoleBindingList
+	if err := fc.List(ctx, &bindings, client.InNamespace("openshift-monitoring")); err != nil {
+		t.Fatal(err)
+	}
+	if len(bindings.Items) != 0 {
+		t.Errorf("unexpected hub monitoring RoleBindings: %v", bindings.Items)
 	}
 }
 

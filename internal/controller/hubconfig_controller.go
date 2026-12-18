@@ -53,7 +53,6 @@ func NewHubConfigReconciler(c client.Client, operatorNamespace, adapterImage str
 // RBAC escalation: the operator must hold every permission it grants to the adapter
 // +kubebuilder:rbac:groups=agentic.openshift.io,resources=agenticruns,verbs=create;list;get
 // +kubebuilder:rbac:groups=agentic.openshift.io,resources=agenticolsconfigs,verbs=get
-// +kubebuilder:rbac:groups=monitoring.coreos.com,resources=alertmanagers/api,resourceNames=main,verbs=get;list
 
 func (r *HubConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
