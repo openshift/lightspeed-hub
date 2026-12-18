@@ -146,7 +146,11 @@ func defaultRequestSAToken(ctx context.Context, cfg *rest.Config, saName, namesp
 // +kubebuilder:rbac:groups=hub.openshift.io,resources=spokeclusters,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=hub.openshift.io,resources=spokeclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=hub.openshift.io,resources=spokeclusters/finalizers,verbs=update
-// +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch;create;update;delete
+// MCE stores a Secret with this fixed name in each managed cluster's namespace.
+// List/watch must select metadata.name=lightspeed-hub-agent. Current reads use a named GET.
+// +kubebuilder:rbac:groups="",resources=secrets,resourceNames=lightspeed-hub-agent,verbs=get;list;watch
+// Generated standing and adapter credentials are managed only in the hub controller's namespace.
+// +kubebuilder:rbac:groups="",namespace=system,resources=secrets,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=configmaps;serviceaccounts,verbs=create;delete;get;list;watch
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch

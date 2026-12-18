@@ -24,14 +24,13 @@ rules:
   - patch
 - apiGroups:
   - ""
+  resourceNames:
+  - lightspeed-hub-agent
   resources:
   - secrets
   verbs:
-  - create
-  - delete
   - get
   - list
-  - update
   - watch
 - apiGroups:
   - ""
@@ -153,6 +152,24 @@ rules:
   - work.open-cluster-management.io
   resources:
   - manifestworks
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - update
+  - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hub-operator-manager-role
+  namespace: system
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
   verbs:
   - create
   - delete
