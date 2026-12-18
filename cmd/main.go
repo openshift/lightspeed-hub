@@ -23,7 +23,9 @@ import (
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -91,12 +93,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Kubernetes requires metadata.name on list/watch with resourceNames grants.
+	adapterRBAC := cache.ByObject{
+		Namespaces: map[string]cache.Config{namespace: {}},
+		Field:      controller.AdapterRBACFieldSelector(),
+	}
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
-		// Generated standing and adapter credentials live only in the operator namespace.
+		// Generated credentials and the adapter Deployment live only in the operator namespace.
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
-			&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+			&corev1.Secret{}:      {Namespaces: map[string]cache.Config{namespace: {}}},
+			&appsv1.Deployment{}:  {Namespaces: map[string]cache.Config{namespace: {}}},
+			&rbacv1.Role{}:        adapterRBAC,
+			&rbacv1.RoleBinding{}: adapterRBAC,
 		}},
+		// Cluster-scoped adapter RBAC is only read by name, never watched.
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{
+			&rbacv1.ClusterRole{}, &rbacv1.ClusterRoleBinding{},
+		}}},
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: healthAddr,
 		LeaderElection:         leaderElect,

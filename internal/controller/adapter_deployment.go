@@ -27,6 +27,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,6 +41,11 @@ const (
 
 	adapterRestartAnnotation = "hub.openshift.io/restart-timestamp"
 )
+
+// AdapterRBACFieldSelector limits informer reads to the adapter's named Role and RoleBinding.
+func AdapterRBACFieldSelector() fields.Selector {
+	return fields.OneTermEqualSelector("metadata.name", adapterName)
+}
 
 func adapterLabels() map[string]string {
 	return map[string]string{"app": adapterName}
