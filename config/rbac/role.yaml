@@ -128,15 +128,6 @@ rules:
   - patch
   - update
 - apiGroups:
-  - monitoring.coreos.com
-  resourceNames:
-  - main
-  resources:
-  - alertmanagers/api
-  verbs:
-  - get
-  - list
-- apiGroups:
   - multicluster.openshift.io
   resources:
   - multiclusterengines
