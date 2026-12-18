@@ -23,10 +23,13 @@ import (
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -89,7 +92,11 @@ func main() {
 	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme:                 scheme,
+		Scheme: scheme,
+		// Generated standing and adapter credentials live only in the operator namespace.
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Secret{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+		}},
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: healthAddr,
 		LeaderElection:         leaderElect,
@@ -100,7 +107,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	credSource := credential.NewMCECredentialSource(mgr.GetClient(), namespace)
+	// MCE rotates a named Secret in each ManagedCluster namespace. Read it
+	// directly: do not start a Secret informer across managed clusters.
+	credSource := credential.NewMCECredentialSource(mgr.GetAPIReader(), namespace)
 	if err := controller.NewSpokeClusterReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),

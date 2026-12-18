@@ -122,6 +122,30 @@ func testMSASecret(managedClusterName, token string) *corev1.Secret {
 	}
 }
 
+func TestMCECredentialSource_RotatedToken(t *testing.T) {
+	ctx := context.Background()
+	secret := testMSASecret("spoke-1", "first")
+	c := newMCEFakeClient(secret, testProxyCAConfigMap(), testProxyService(mceDefaultNamespace), testMCEInstance(""))
+	source := NewMCECredentialSource(c, testOperatorNS)
+	spoke := spokeWithMCE("spoke-1", "spoke-1")
+	for _, token := range []string{"first", "rotated"} {
+		if err := c.Get(ctx, client.ObjectKeyFromObject(secret), secret); err != nil {
+			t.Fatal(err)
+		}
+		secret.Data[msaTokenKey] = []byte(token)
+		if err := c.Update(ctx, secret); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := source.GetRESTConfig(ctx, spoke)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.BearerToken != token {
+			t.Fatal("credential source did not use the current MSA token")
+		}
+	}
+}
+
 func TestMCECredentialSource_GetRESTConfig(t *testing.T) {
 	tests := []struct {
 		name       string
