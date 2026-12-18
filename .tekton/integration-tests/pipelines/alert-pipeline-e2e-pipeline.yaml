@@ -166,7 +166,7 @@ spec:
       - name: setup-and-test
         onError: continue
         # Same builder image as the hub Dockerfile: Go satisfies go.mod without a toolchain download.
-        image: registry.redhat.io/ubi9/go-toolset:9.9-1794518352
+        image: registry.redhat.io/ubi9/go-toolset:9.9-1797545153
         resources:
           requests:
             cpu: '1'
